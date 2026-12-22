@@ -5,6 +5,7 @@ import { useActionState, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { FormAlert, FormField, fieldA11y } from "@/components/forms/form-field";
+import { useFieldIds } from "@/components/forms/use-field-ids";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { idleFormState, type FormState } from "@/lib/forms";
@@ -18,6 +19,7 @@ export function ProfileForm({
   email: string;
   initialValues: { fullName: string; phone: string };
 }) {
+  const fid = useFieldIds();
   const [state, formAction, pending] = useActionState(action, idleFormState);
   const [values, setValues] = useState(initialValues);
 
@@ -29,12 +31,12 @@ export function ProfileForm({
   return (
     <form action={formAction} className="space-y-5">
       {state.status === "error" && !state.fieldErrors ? <FormAlert message={state.message} /> : null}
-      <FormField id="email" label="Email" hint="Your sign-in email cannot be changed here.">
-        <Input {...fieldA11y("email", undefined, true)} value={email} readOnly disabled />
+      <FormField id={fid("email")} label="Email" hint="Your sign-in email cannot be changed here.">
+        <Input {...fieldA11y(fid("email"), undefined, true)} value={email} readOnly disabled />
       </FormField>
-      <FormField id="fullName" label="Full name" error={errors.fullName?.[0]}>
+      <FormField id={fid("fullName")} label="Full name" error={errors.fullName?.[0]}>
         <Input
-          {...fieldA11y("fullName", errors.fullName?.[0])}
+          {...fieldA11y(fid("fullName"), errors.fullName?.[0])}
           name="fullName"
           autoComplete="name"
           maxLength={80}
@@ -42,9 +44,9 @@ export function ProfileForm({
           onChange={(e) => setValues((v) => ({ ...v, fullName: e.target.value }))}
         />
       </FormField>
-      <FormField id="phone" label="Phone" optional error={errors.phone?.[0]} hint="Used for future reminders only.">
+      <FormField id={fid("phone")} label="Phone" optional error={errors.phone?.[0]} hint="Used for future reminders only.">
         <Input
-          {...fieldA11y("phone", errors.phone?.[0], true)}
+          {...fieldA11y(fid("phone"), errors.phone?.[0], true)}
           name="phone"
           type="tel"
           autoComplete="tel"

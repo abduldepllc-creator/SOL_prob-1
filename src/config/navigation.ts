@@ -37,8 +37,8 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     title: "Track",
     items: [
-      { href: "/readings", label: "Meter readings", icon: Gauge, available: false, description: "Record meter readings and build your personal consumption timeline." },
-      { href: "/bills", label: "Bills", icon: ReceiptText, available: false, description: "Upload or enter your bills and keep a verified bill history." },
+      { href: "/readings", label: "Meter readings", icon: Gauge, available: true, description: "Record meter readings and build your personal consumption timeline." },
+      { href: "/bills", label: "Bills", icon: ReceiptText, available: true, description: "Upload or enter your bills and keep a verified bill history." },
     ],
   },
   {

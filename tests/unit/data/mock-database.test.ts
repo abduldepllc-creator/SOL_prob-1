@@ -22,6 +22,11 @@ function emptyState(): MockDatabaseState {
     profiles: [],
     connections: [],
     meters: [],
+    readings: [],
+    meterSettingCorrections: [],
+    bills: [],
+    documents: [],
+    ocrExtractions: [],
   };
 }
 
@@ -189,8 +194,19 @@ describe("mock database failure handling (audit I5)", () => {
     await fileDb(filePath).read(() => null);
     const old = JSON.stringify({ ...emptyState(), schemaVersion: 1, meters: undefined });
     writeFileSync(filePath, old);
-    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 1, expected 2[\s\S]*mock:reset/);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(
+      new RegExp(`schemaVersion 1, expected ${MOCK_SCHEMA_VERSION}[\\s\\S]*mock:reset`),
+    );
     expect(readFileSync(filePath, "utf8")).toBe(old);
+  });
+
+  it("refuses a Phase 1 (schema version 2) file: Phase 2 needs npm run mock:reset", async () => {
+    const filePath = tempFile();
+    await fileDb(filePath).read(() => null);
+    const phase1 = JSON.stringify({ ...emptyState(), schemaVersion: 2, readings: undefined, bills: undefined });
+    writeFileSync(filePath, phase1);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 2, expected 3[\s\S]*mock:reset/);
+    expect(readFileSync(filePath, "utf8")).toBe(phase1);
   });
 
   it("detects another process writing the same file instead of overwriting it (single-process only)", async () => {

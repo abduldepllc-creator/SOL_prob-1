@@ -22,7 +22,8 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop-chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: /responsive\.spec\.ts/ },
-    { name: "mobile-chromium", use: { ...devices["Pixel 7"] }, testMatch: /responsive\.spec\.ts/ },
+    // Phone layout: the responsive checks plus the Phase 2 flows (bills, readings, timeline).
+    { name: "mobile-chromium", use: { ...devices["Pixel 7"] }, testMatch: /(responsive|bills|readings)\.spec\.ts/ },
   ],
   webServer: {
     command: `npx next dev --port ${PORT}`,

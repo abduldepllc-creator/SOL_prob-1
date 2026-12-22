@@ -59,8 +59,8 @@ export function DeleteConnectionDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Delete “{nickname}”?</AlertDialogTitle>
           <AlertDialogDescription>
-            This permanently removes the connection from your account. In later phases this will also remove its
-            readings and bills. This cannot be undone. To keep its history, deactivate it instead.
+            This permanently removes the connection and all of its meters, readings, bills and uploaded files. This
+            cannot be undone. To keep its history, deactivate it instead.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

@@ -2,8 +2,12 @@ import { randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
+import type { OcrExtractionRecord } from "@/domain/bills/extraction";
+import type { BillRecord } from "@/domain/bills/types";
 import type { ConnectionRecord, MeterRecord } from "@/domain/connections/types";
+import type { DocumentRecord } from "@/domain/files/types";
 import type { Profile } from "@/domain/profiles/types";
+import type { MeterReadingRecord, MeterSettingCorrectionRecord } from "@/domain/readings/types";
 
 /**
  * Local development database for the mock adapter.
@@ -34,7 +38,13 @@ import type { Profile } from "@/domain/profiles/types";
  * storage. Phase 5 swaps it for Supabase behind the same repository interfaces.
  */
 
-export const MOCK_SCHEMA_VERSION = 2;
+/**
+ * Bump whenever the stored shape changes. An older file is refused (never
+ * migrated or overwritten); run `npm run mock:reset`.
+ *   2 — Phase 1 corrections (meters)
+ *   3 — Phase 2 (readings, bills, documents, OCR metadata, setting corrections)
+ */
+export const MOCK_SCHEMA_VERSION = 3;
 
 /** Mock-only user record (Supabase Auth owns this table in production). */
 export interface MockUserRecord {
@@ -53,6 +63,11 @@ export interface MockDatabaseState {
   profiles: Profile[];
   connections: ConnectionRecord[];
   meters: MeterRecord[];
+  readings: MeterReadingRecord[];
+  meterSettingCorrections: MeterSettingCorrectionRecord[];
+  bills: BillRecord[];
+  documents: DocumentRecord[];
+  ocrExtractions: OcrExtractionRecord[];
 }
 
 export interface MockDatabase {
@@ -98,7 +113,12 @@ function isMockState(value: unknown): value is MockDatabaseState {
     Array.isArray(v.users) &&
     Array.isArray(v.profiles) &&
     Array.isArray(v.connections) &&
-    Array.isArray(v.meters)
+    Array.isArray(v.meters) &&
+    Array.isArray(v.readings) &&
+    Array.isArray(v.meterSettingCorrections) &&
+    Array.isArray(v.bills) &&
+    Array.isArray(v.documents) &&
+    Array.isArray(v.ocrExtractions)
   );
 }
 

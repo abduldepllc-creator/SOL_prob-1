@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 
+import { MemoryModeNotice } from "@/components/feedback/memory-mode-notice";
 import { AppHeader } from "@/components/layout/app-header";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 
@@ -23,6 +24,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="lg:ps-64">
         <AppHeader />
         <main id="main-content" className="mx-auto w-full max-w-7xl px-4 pt-6 pb-16 sm:px-6 lg:px-8 lg:pt-8">
+          <Suspense>
+            <MemoryModeNotice />
+          </Suspense>
           {children}
         </main>
       </div>

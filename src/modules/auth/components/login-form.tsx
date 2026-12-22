@@ -4,6 +4,7 @@ import { FlaskConical, Loader2, LogIn } from "lucide-react";
 import { useActionState, useState } from "react";
 
 import { FormAlert, FormField, fieldA11y } from "@/components/forms/form-field";
+import { useFieldIds } from "@/components/forms/use-field-ids";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { idleFormState } from "@/lib/forms";
@@ -19,6 +20,7 @@ export interface DemoAccountHint {
 }
 
 export function LoginForm({ demoAccount }: { demoAccount: DemoAccountHint | null }) {
+  const fid = useFieldIds();
   const [state, formAction, pending] = useActionState(signInAction, idleFormState);
   const [demoState, demoAction, demoPending] = useActionState(signInAsDemoAction, idleFormState);
   const [email, setEmail] = useState("");
@@ -45,9 +47,9 @@ export function LoginForm({ demoAccount }: { demoAccount: DemoAccountHint | null
       <form action={formAction} onSubmit={handleSubmit} noValidate className="space-y-4">
         {formMessage ? <FormAlert message={formMessage} /> : null}
 
-        <FormField id="email" label="Email" error={errors.email?.[0]}>
+        <FormField id={fid("email")} label="Email" error={errors.email?.[0]}>
           <Input
-            {...fieldA11y("email", errors.email?.[0])}
+            {...fieldA11y(fid("email"), errors.email?.[0])}
             name="email"
             type="email"
             autoComplete="email"
@@ -59,9 +61,9 @@ export function LoginForm({ demoAccount }: { demoAccount: DemoAccountHint | null
           />
         </FormField>
 
-        <FormField id="password" label="Password" error={errors.password?.[0]}>
+        <FormField id={fid("password")} label="Password" error={errors.password?.[0]}>
           <Input
-            {...fieldA11y("password", errors.password?.[0])}
+            {...fieldA11y(fid("password"), errors.password?.[0])}
             name="password"
             type="password"
             autoComplete="current-password"

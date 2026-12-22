@@ -7,6 +7,7 @@ import { useActionState, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { FormAlert, FormField, fieldA11y } from "@/components/forms/form-field";
+import { useFieldIds } from "@/components/forms/use-field-ids";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -63,6 +64,7 @@ export function ConnectionForm({
   initialValues = EMPTY_CONNECTION_VALUES,
   maskedReferenceNumber,
   cancelHref,
+  meterSettingsLockedFor,
 }: {
   mode: "create" | "edit";
   action: Action;
@@ -71,8 +73,12 @@ export function ConnectionForm({
   initialValues?: ConnectionFormValues;
   maskedReferenceNumber?: string;
   cancelHref: string;
+  /** Connection id when the active meter already has readings: mode and multiplier are then read-only here. */
+  meterSettingsLockedFor?: string;
 }) {
+  const locked = Boolean(meterSettingsLockedFor);
   const router = useRouter();
+  const fid = useFieldIds();
   const [state, formAction, pending] = useActionState(action, idleFormState);
   const [values, setValues] = useState<ConnectionFormValues>(initialValues);
   const [clientErrors, setClientErrors] = useState<FieldErrors | null>(null);
@@ -99,7 +105,7 @@ export function ConnectionForm({
       event.preventDefault();
       setClientErrors(result.error.fieldErrors ?? {});
       const first = Object.keys(result.error.fieldErrors ?? {})[0];
-      if (first) document.getElementById(first)?.focus();
+      if (first) document.getElementById(fid(first))?.focus();
       return;
     }
     setClientErrors(null);
@@ -127,9 +133,9 @@ export function ConnectionForm({
       <fieldset className="space-y-5">
         <legend className="mb-4 text-sm font-semibold text-ink">Connection</legend>
         <div className="grid gap-5 sm:grid-cols-2">
-          <FormField id="nickname" label="Nickname" hint='A name you will recognise, e.g. "Home" or "Shop".' error={error("nickname")}>
+          <FormField id={fid("nickname")} label="Nickname" hint='A name you will recognise, e.g. "Home" or "Shop".' error={error("nickname")}>
             <Input
-              {...fieldA11y("nickname", error("nickname"), true)}
+              {...fieldA11y(fid("nickname"), error("nickname"), true)}
               name="nickname"
               maxLength={60}
               autoComplete="off"
@@ -138,9 +144,9 @@ export function ConnectionForm({
             />
           </FormField>
 
-          <FormField id="providerId" label="Electricity provider" error={error("providerId")}>
+          <FormField id={fid("providerId")} label="Electricity provider" error={error("providerId")}>
             <Select value={values.providerId} onValueChange={(v) => set("providerId", v)}>
-              <SelectTrigger {...fieldA11y("providerId", error("providerId"))} className="w-full">
+              <SelectTrigger {...fieldA11y(fid("providerId"), error("providerId"))} className="w-full">
                 <SelectValue placeholder="Select provider" />
               </SelectTrigger>
               <SelectContent>
@@ -155,7 +161,7 @@ export function ConnectionForm({
           </FormField>
 
           <FormField
-            id="referenceNumber"
+            id={fid("referenceNumber")}
             label="Reference / consumer number"
             optional={mode === "edit"}
             className="sm:col-span-2"
@@ -174,7 +180,7 @@ export function ConnectionForm({
             <div className="relative">
               <Lock className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
               <Input
-                {...fieldA11y("referenceNumber", error("referenceNumber"), true)}
+                {...fieldA11y(fid("referenceNumber"), error("referenceNumber"), true)}
                 name="referenceNumber"
                 autoComplete="off"
                 spellCheck={false}
@@ -193,14 +199,14 @@ export function ConnectionForm({
         <legend className="mb-4 text-sm font-semibold text-ink">Tariff and meter</legend>
         <div className="grid gap-5 sm:grid-cols-2">
           <FormField
-            id="tariffCategoryId"
+            id={fid("tariffCategoryId")}
             label="Tariff category"
             className="sm:col-span-2"
             hint={selectedCategory?.description ?? "Choose the category shown on your bill."}
             error={error("tariffCategoryId")}
           >
             <Select value={values.tariffCategoryId} onValueChange={(v) => set("tariffCategoryId", v)}>
-              <SelectTrigger {...fieldA11y("tariffCategoryId", error("tariffCategoryId"), true)} className="w-full">
+              <SelectTrigger {...fieldA11y(fid("tariffCategoryId"), error("tariffCategoryId"), true)} className="w-full">
                 <SelectValue placeholder="Select tariff category" />
               </SelectTrigger>
               <SelectContent>
@@ -218,9 +224,9 @@ export function ConnectionForm({
             </Select>
           </FormField>
 
-          <FormField id="meterType" label="Meter type" error={error("meterType")}>
+          <FormField id={fid("meterType")} label="Meter type" error={error("meterType")}>
             <Select value={values.meterType} onValueChange={(v) => set("meterType", v)}>
-              <SelectTrigger {...fieldA11y("meterType", error("meterType"))} className="w-full">
+              <SelectTrigger {...fieldA11y(fid("meterType"), error("meterType"))} className="w-full">
                 <SelectValue placeholder="Select meter type" />
               </SelectTrigger>
               <SelectContent>
@@ -234,17 +240,19 @@ export function ConnectionForm({
           </FormField>
 
           <FormField
-            id="meteringMode"
+            id={fid("meteringMode")}
             label="Metering"
             hint={
-              values.meteringMode === "time_of_use"
-                ? "Peak/off-peak calculations arrive in a future phase."
-                : "Choose time of use if your bill shows separate peak and off-peak readings."
+              locked
+                ? "Locked because this meter has readings."
+                : values.meteringMode === "time_of_use"
+                  ? "Readings record separate peak and off-peak values."
+                  : "Choose time of use if your bill shows separate peak and off-peak readings."
             }
             error={error("meteringMode")}
           >
-            <Select value={values.meteringMode} onValueChange={(v) => set("meteringMode", v)}>
-              <SelectTrigger {...fieldA11y("meteringMode", error("meteringMode"), true)} className="w-full">
+            <Select disabled={locked} value={values.meteringMode} onValueChange={(v) => set("meteringMode", v)}>
+              <SelectTrigger {...fieldA11y(fid("meteringMode"), error("meteringMode"), true)} className="w-full">
                 <SelectValue placeholder="Select metering" />
               </SelectTrigger>
               <SelectContent>
@@ -257,9 +265,9 @@ export function ConnectionForm({
             </Select>
           </FormField>
 
-          <FormField id="sanctionedLoadKw" label="Sanctioned load (kW)" optional hint="Shown on your bill, e.g. 5." error={error("sanctionedLoadKw")}>
+          <FormField id={fid("sanctionedLoadKw")} label="Sanctioned load (kW)" optional hint="Shown on your bill, e.g. 5." error={error("sanctionedLoadKw")}>
             <Input
-              {...fieldA11y("sanctionedLoadKw", error("sanctionedLoadKw"), true)}
+              {...fieldA11y(fid("sanctionedLoadKw"), error("sanctionedLoadKw"), true)}
               name="sanctionedLoadKw"
               inputMode="decimal"
               autoComplete="off"
@@ -269,32 +277,62 @@ export function ConnectionForm({
             />
           </FormField>
 
-          <FormField id="meterMultiplier" label="Meter multiplier" optional hint="Usually 1. Only change it if your bill shows a multiplying factor." error={error("meterMultiplier")}>
+          <FormField id={fid("meterMultiplier")} label="Meter multiplier" optional hint="Usually 1. Only change it if your bill shows a multiplying factor." error={error("meterMultiplier")}>
             <Input
-              {...fieldA11y("meterMultiplier", error("meterMultiplier"), true)}
+              {...fieldA11y(fid("meterMultiplier"), error("meterMultiplier"), true)}
               name="meterMultiplier"
               inputMode="decimal"
               autoComplete="off"
               className="numeric"
+              readOnly={locked}
+              aria-readonly={locked || undefined}
               value={values.meterMultiplier}
               onChange={(e) => set("meterMultiplier", e.target.value)}
             />
           </FormField>
         </div>
+        {meterSettingsLockedFor ? (
+          <div className="flex gap-3 rounded-xl border bg-muted/40 p-4 text-sm" role="note">
+            <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="space-y-1.5">
+              <p className="font-medium text-foreground">Metering mode and multiplier are locked</p>
+              <p className="text-muted-foreground">
+                This meter already has readings. Changing these values here would silently change all past usage, so
+                they can only change in one of two ways:
+              </p>
+              <ul className="list-disc space-y-1 ps-5 text-muted-foreground">
+                <li>
+                  The physical meter was changed:{" "}
+                  <Link className="font-medium text-primary hover:underline" href={`/connections/${meterSettingsLockedFor}/meter/replace`}>
+                    replace the meter
+                  </Link>
+                  .
+                </li>
+                <li>
+                  The value was entered wrongly:{" "}
+                  <Link className="font-medium text-primary hover:underline" href={`/connections/${meterSettingsLockedFor}/meter/correct`}>
+                    correct meter settings
+                  </Link>{" "}
+                  (recorded, and usage is recalculated).
+                </li>
+              </ul>
+            </div>
+          </div>
+        ) : null}
       </fieldset>
 
       <div className="flex items-start justify-between gap-4 rounded-xl border bg-muted/40 p-4">
         <div className="space-y-0.5">
-          <label htmlFor="status" className="text-sm font-medium">
+          <label htmlFor={fid("status")} className="text-sm font-medium">
             Active connection
           </label>
-          <p id="status-hint" className="text-[0.8125rem] text-muted-foreground">
+          <p id={`${fid("status")}-hint`} className="text-[0.8125rem] text-muted-foreground">
             Inactive connections are kept with their history but excluded from reminders and forecasts.
           </p>
         </div>
         <Switch
-          id="status"
-          aria-describedby="status-hint"
+          id={fid("status")}
+          aria-describedby={`${fid("status")}-hint`}
           checked={values.status === "active"}
           onCheckedChange={(checked) => set("status", checked ? "active" : "inactive")}
         />

@@ -1,20 +1,19 @@
-import { Gauge, PlugZap, Plus, ReceiptText, WalletCards, Zap } from "lucide-react";
+import { AlertTriangle, BellRing, Gauge, PlugZap, Plus, ReceiptText, TrendingDown, TrendingUp, WalletCards, Zap } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { ConsumptionChart } from "@/components/dashboard/consumption-chart";
+import { UsageChart } from "@/components/charts/usage-chart";
 import { RecentActivity } from "@/components/dashboard/recent-activity";
 import { SetupChecklist } from "@/components/dashboard/setup-checklist";
 import { StatCard } from "@/components/dashboard/stat-card";
-import { DemoNotice, IllustrativeBadge } from "@/components/feedback/demo-label";
 import { CardGridSkeleton, EmptyState, PanelSkeleton } from "@/components/feedback/states";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatPaisa } from "@/domain/shared/money";
-import { formatInteger, formatTenths } from "@/lib/utils/format";
+import { formatDate, formatInteger } from "@/lib/utils/format";
+import { toChartBuckets, unitsText } from "@/lib/utils/usage-format";
 import { requireUser } from "@/modules/auth/server";
 import { getServices } from "@/services";
 
@@ -27,48 +26,61 @@ function greeting() {
   return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 }
 
+function EstimatedBadge() {
+  return (
+    <Badge variant="info" title="Usage between two readings is spread evenly over the days in between.">
+      Estimated
+    </Badge>
+  );
+}
+
 async function DashboardContent() {
   const user = await requireUser();
   const data = await getServices().dashboard.getDashboard(user.id);
-  const { illustration: demo, connections } = data;
+  const { connections, usage } = data;
   const hasConnections = connections.total > 0;
   const firstName = data.displayName.split(" ")[0];
+  const primary = usage.find((u) => u.hasUsage) ?? usage[0] ?? null;
+  const alerts = usage.flatMap((u) => [
+    ...(u.overdueDays !== null
+      ? [{ id: `${u.connectionId}:overdue`, icon: BellRing, text: `No reading for ${u.overdueDays} days on "${u.nickname}".`, href: `/readings?connection=${u.connectionId}`, cta: "Record a reading" }]
+      : []),
+    ...(u.unusualCount > 0
+      ? [{ id: `${u.connectionId}:unusual`, icon: AlertTriangle, text: `${u.unusualCount} unusually high period${u.unusualCount > 1 ? "s" : ""} on "${u.nickname}" in the last 90 days.`, href: `/connections/${u.connectionId}/timeline`, cta: "Review" }]
+      : []),
+  ]);
+  const trend = primary?.trend ?? null;
 
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="Dashboard"
         title={`${greeting()}, ${firstName}`}
-        description={
-          data.primaryConnection
-            ? `Here's an overview of your electricity. Primary connection: ${data.primaryConnection.nickname}.`
-            : "Here's an overview of your electricity."
-        }
+        description={primary ? `Here's your electricity at a glance. Showing: ${primary.nickname}.` : "Here's your electricity at a glance."}
         actions={
-          <Button asChild>
-            <Link href="/connections/new">
-              <Plus data-icon="inline-start" /> Add connection
-            </Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {hasConnections ? (
+              <Button asChild variant="outline">
+                <Link href="/readings">
+                  <Gauge data-icon="inline-start" /> Record reading
+                </Link>
+              </Button>
+            ) : null}
+            <Button asChild>
+              <Link href={hasConnections ? "/bills/new" : "/connections/new"}>
+                <Plus data-icon="inline-start" /> {hasConnections ? "Add bill" : "Add connection"}
+              </Link>
+            </Button>
+          </div>
         }
       />
-
-      <DemoNotice title="You're viewing demonstration figures">
-        Consumption, forecast and bill numbers marked <strong>Illustrative</strong> are examples that show what
-        BijliWise will calculate once meter readings and bills are added in upcoming releases. They are not based
-        on your meter, your bill or any official tariff.
-      </DemoNotice>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           icon={PlugZap}
           label="Connections"
           value={formatInteger(connections.total)}
-          detail={
-            hasConnections
-              ? `${connections.active} active · ${connections.inactive} inactive`
-              : "Add your first electricity connection"
-          }
+          detail={hasConnections ? `${connections.active} active · ${connections.inactive} inactive` : "Add your first electricity connection"}
           footer={
             <Link href="/connections" className="text-[0.8125rem] font-medium text-primary hover:underline">
               Manage connections →
@@ -76,55 +88,124 @@ async function DashboardContent() {
           }
         />
         <StatCard
-          illustrative
           icon={Gauge}
-          label="Units this cycle"
-          badge={<IllustrativeBadge />}
+          label="Daily average · last 30 days"
+          badge={primary?.last30.dailyAverage ? <EstimatedBadge /> : undefined}
           value={
-            <>
-              {formatInteger(demo.unitsSoFar)} <span className="text-base font-semibold text-muted-foreground">kWh</span>
-            </>
+            primary?.last30.dailyAverage ? (
+              <>
+                {unitsText(primary.last30.dailyAverage).replace(" kWh", "")}{" "}
+                <span className="text-base font-semibold text-muted-foreground">kWh/day</span>
+              </>
+            ) : (
+              <span className="text-xl text-muted-foreground">Not enough readings</span>
+            )
           }
-          detail={`Day ${demo.dayOfCycle} of ${demo.cycleLength} · ${formatTenths(demo.dailyAverageTenths)} kWh/day average`}
+          detail={
+            primary?.last30.units
+              ? `≈ ${unitsText(primary.last30.units, 0)} in the covered ${Math.round(primary.last30.coverage * 30)} of 30 days`
+              : "Record two readings a few days apart to see your usage."
+          }
         />
         <StatCard
-          illustrative
-          icon={ReceiptText}
-          label="Estimated bill"
-          badge={<IllustrativeBadge />}
-          value={formatPaisa(demo.estimatedBill.expected)}
-          detail={`Range ${formatPaisa(demo.estimatedBill.low)} – ${formatPaisa(demo.estimatedBill.high)}. Not an official bill.`}
+          icon={trend && trend.changePercent !== null && trend.changePercent < 0 ? TrendingDown : TrendingUp}
+          label="Trend · 30 days vs previous 30"
+          badge={trend ? <EstimatedBadge /> : undefined}
+          value={
+            trend && trend.changePercent !== null ? (
+              `${trend.changePercent > 0 ? "+" : ""}${trend.changePercent}%`
+            ) : (
+              <span className="text-xl text-muted-foreground">Not enough data</span>
+            )
+          }
+          detail={
+            trend
+              ? `${unitsText(trend.recentDailyAverage)}/day now vs ${unitsText(trend.previousDailyAverage)}/day before`
+              : "Needs readings covering most of the last two months."
+          }
         />
         <StatCard
           icon={WalletCards}
-          label="Monthly budget"
-          value={<span className="text-xl text-muted-foreground">Not set</span>}
-          detail="Set a monthly budget and get a daily unit allowance."
-          footer={<Badge variant="muted">Coming in a future phase</Badge>}
+          label="Bill estimate & budget"
+          value={<span className="text-xl text-muted-foreground">Not available yet</span>}
+          detail="Bill estimates and a monthly budget need tariff data and arrive in a future phase."
+          footer={<Badge variant="muted">Future feature</Badge>}
         />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="demo-hatch border-dashed shadow-card ring-0 lg:col-span-2">
+        <Card className="shadow-card lg:col-span-2">
           <CardHeader>
-            <CardTitle className="text-base font-semibold">Daily consumption</CardTitle>
+            <CardTitle className="text-base font-semibold">Weekly usage{primary ? ` · ${primary.nickname}` : ""}</CardTitle>
             <CardDescription>
-              Example cycle · expected {formatInteger(demo.projectedUnits.expected)} kWh (range{" "}
-              {formatInteger(demo.projectedUnits.low)}–{formatInteger(demo.projectedUnits.high)} kWh)
+              From your confirmed meter readings. Usage between two readings is spread evenly over the days in between.
             </CardDescription>
-            <CardAction>
-              <IllustrativeBadge />
-            </CardAction>
+            {primary?.hasUsage ? (
+              <CardAction>
+                <EstimatedBadge />
+              </CardAction>
+            ) : null}
           </CardHeader>
           <CardContent>
-            <ConsumptionChart
-              days={demo.days}
-              caption={`Illustrative daily consumption for an example ${demo.cycleLength}-day billing cycle. ${demo.dayOfCycle} days recorded, remaining days projected.`}
-            />
+            {primary?.hasUsage ? (
+              <>
+                <UsageChart
+                  buckets={toChartBuckets(primary.weekly, "week")}
+                  periodLabel="Week"
+                  caption={`Estimated weekly electricity usage for ${primary.nickname} over the last 12 weeks, in kWh. Weeks without readings are shown as no data.`}
+                />
+                <p className="mt-3 text-[0.8125rem]">
+                  <Link href={`/connections/${primary.connectionId}/timeline`} className="font-medium text-primary hover:underline">
+                    Open the full timeline →
+                  </Link>
+                </p>
+              </>
+            ) : (
+              <EmptyState
+                icon={Gauge}
+                title={hasConnections ? "Not enough readings yet" : "No connection yet"}
+                description={
+                  hasConnections
+                    ? "Usage appears once a meter has at least two confirmed readings. Record one now and another in a few days."
+                    : "Add a connection, then record meter readings to see your usage here."
+                }
+                className="border-0 py-10 shadow-none"
+                action={
+                  <Button asChild>
+                    <Link href={hasConnections ? "/readings" : "/connections/new"}>
+                      <Plus data-icon="inline-start" /> {hasConnections ? "Record a reading" : "Add connection"}
+                    </Link>
+                  </Button>
+                }
+              />
+            )}
           </CardContent>
         </Card>
 
         <div className="space-y-4">
+          {alerts.length ? (
+            <Card className="shadow-card">
+              <CardHeader>
+                <CardTitle className="text-base font-semibold">Needs attention</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ul className="space-y-3">
+                  {alerts.map(({ id, icon: Icon, text, href, cta }) => (
+                    <li key={id} className="flex gap-3 text-sm">
+                      <Icon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+                      <span>
+                        {text}{" "}
+                        <Link href={href} className="font-medium text-primary hover:underline">
+                          {cta}
+                        </Link>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          ) : null}
+
           <Card className="shadow-card">
             <CardHeader>
               <CardTitle className="text-base font-semibold">Get set up</CardTitle>
@@ -134,8 +215,8 @@ async function DashboardContent() {
               <SetupChecklist
                 steps={[
                   { title: "Add your electricity connection", description: "Provider, reference number and meter details.", done: hasConnections, href: "/connections/new" },
-                  { title: "Record a meter reading", description: "Start your personal consumption timeline.", done: false, comingSoon: true },
-                  { title: "Add your latest bill", description: "Upload a photo or PDF, or enter it manually.", done: false, comingSoon: true },
+                  { title: "Record a meter reading", description: "Start your personal consumption timeline.", done: data.progress.hasReadings, href: "/readings" },
+                  { title: "Add your latest bill", description: "Upload a photo or PDF, or enter it manually.", done: data.progress.hasBills, href: "/bills/new" },
                   { title: "Set a monthly budget", description: "Get a daily unit allowance.", done: false, comingSoon: true },
                 ]}
               />
@@ -152,6 +233,13 @@ async function DashboardContent() {
           </Card>
         </div>
       </div>
+
+      {primary?.lastReadingAt ? (
+        <p className="text-xs text-muted-foreground">
+          <ReceiptText className="me-1 inline size-3.5" aria-hidden="true" />
+          Last confirmed reading for {primary.nickname}: {formatDate(primary.lastReadingAt)}.
+        </p>
+      ) : null}
 
       {!hasConnections ? (
         <EmptyState

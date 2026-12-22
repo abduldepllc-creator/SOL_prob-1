@@ -33,6 +33,15 @@ const schema = z.object({
   ALLOW_MOCK_ADAPTER_IN_PRODUCTION: z.enum(["true", "false"]).default("false"),
   MOCK_DB_PERSISTENCE: z.enum(["file", "memory"]).default("file"),
   MOCK_DB_PATH: z.string().min(1).default(".data/mock-db.json"),
+  /** Mock adapter uploads folder (gitignored). */
+  MOCK_UPLOADS_DIR: z.string().min(1).default(".data/uploads"),
+  /** Days without a reading before the timeline flags missing data. */
+  MISSING_READING_THRESHOLD_DAYS: z.coerce
+    .number()
+    .int("MISSING_READING_THRESHOLD_DAYS must be a whole number of days.")
+    .min(1)
+    .max(90)
+    .default(10),
   SESSION_SECRET: z.string().optional(),
   REFERENCE_NUMBER_ENCRYPTION_KEYS: z.string().optional(),
   REFERENCE_NUMBER_ENCRYPTION_ACTIVE_KEY_ID: z.string().optional(),
@@ -47,6 +56,8 @@ export interface ServerEnv {
   mockAdapterInProduction: boolean;
   mockDbPersistence: "file" | "memory";
   mockDbPath: string;
+  mockUploadsDir: string;
+  missingReadingThresholdDays: number;
   sessionSecret: string;
   referenceEncryptionKeyring: Keyring;
   referenceHashKeyring: Keyring;
@@ -240,6 +251,8 @@ export function parseServerEnv(source: Record<string, string | undefined>): Serv
     mockAdapterInProduction,
     mockDbPersistence: env.MOCK_DB_PERSISTENCE,
     mockDbPath: env.MOCK_DB_PATH,
+    mockUploadsDir: env.MOCK_UPLOADS_DIR,
+    missingReadingThresholdDays: env.MISSING_READING_THRESHOLD_DAYS,
     sessionSecret,
     referenceEncryptionKeyring: encryption,
     referenceHashKeyring: hashing,

@@ -6,6 +6,8 @@ import { createMockDatabase, type MockDatabase } from "@/data/mock/mock-database
 import { createMockRepositories } from "@/data/mock/mock-repositories";
 import { createDemoSeed } from "@/data/mock/seed";
 import type { Repositories } from "@/data/repositories";
+import type { FileStorage } from "@/data/storage/file-storage";
+import { createMockFileStorage } from "@/data/storage/mock-file-storage";
 import { hashPassword, verifyPassword } from "@/lib/security/password";
 import { getReferenceNumberProtector } from "@/lib/security/protector";
 import {
@@ -23,6 +25,7 @@ import {
 declare global {
   // Survives Next.js dev hot reloads so the mock database is loaded once.
   var __bijliwiseMockDb: MockDatabase | undefined;
+  var __bijliwiseMockFiles: FileStorage | undefined;
 }
 
 let repositories: Repositories | null = null;
@@ -43,6 +46,28 @@ function getMockDatabase(): MockDatabase {
     });
   }
   return globalThis.__bijliwiseMockDb;
+}
+
+/**
+ * Private storage for uploaded files. The mock adapter uses the gitignored
+ * MOCK_UPLOADS_DIR (memory when MOCK_DB_PERSISTENCE=memory, so files and
+ * records are lost together); Phase 5 uses a private Supabase Storage bucket.
+ */
+export function getFileStorage(): FileStorage {
+  const env = getServerEnv();
+  switch (env.dataAdapter) {
+    case "mock":
+      globalThis.__bijliwiseMockFiles ??= createMockFileStorage({ mode: env.mockDbPersistence, root: env.mockUploadsDir });
+      return globalThis.__bijliwiseMockFiles;
+    case "supabase":
+      throw new Error("DATA_ADAPTER=supabase is not available until Phase 5.");
+  }
+}
+
+/** "memory" when the mock database will lose all data on restart (shown in the app). */
+export function getPersistenceMode(): "file" | "memory" | "database" {
+  const env = getServerEnv();
+  return env.dataAdapter === "mock" ? env.mockDbPersistence : "database";
 }
 
 export function getRepositories(): Repositories {

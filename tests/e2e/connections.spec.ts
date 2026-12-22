@@ -97,10 +97,14 @@ test("time of use is chosen as the metering mode, not as a tariff category", asy
 
   // Editing corrects the active meter.
   await page.getByRole("link", { name: "Edit" }).click();
-  // The hidden (Activity-preserved) "new connection" form shares field ids, so
-  // pick the visible combobox rather than resolving by exact label.
-  await page.getByRole("combobox", { name: /Metering/ }).filter({ visible: true }).click();
-  await page.getByRole("option", { name: "Standard" }).click();
+  // The hidden "new connection" form is still mounted (React <Activity>); ids must stay unique.
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Edit");
+  const duplicateIds = await page.evaluate(() => {
+    const ids = [...document.querySelectorAll("[id]")].map((element) => element.id);
+    return ids.filter((id, index) => ids.indexOf(id) !== index);
+  });
+  expect(duplicateIds).toEqual([]);
+  await chooseOption(page, "Metering", "Standard");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("E2E TOU");
   await expect(page.getByText("Total register", { exact: true }).filter({ visible: true })).toBeVisible();

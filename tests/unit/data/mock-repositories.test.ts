@@ -155,14 +155,31 @@ describe("mock meters (audit I7)", () => {
     }
   });
 
-  it("corrects the active meter in place on update", async () => {
-    const { repos } = createTestContext();
-    const [home] = await repos.connections.listByUser(demo.id);
-    const result = await repos.connections.update(demo.id, home.id, { nickname: "Home" }, { meteringMode: "time_of_use", multiplier: "3.0000" });
+  it("corrects the active meter in place on update while it has no readings", async () => {
+    const { repos, protector } = createTestContext();
+    const created = await repos.connections.create(demo.id, newConnection(demo.id, "4444 5555 6666", protector), FIRST_METER);
+    if (!created.ok) throw new Error("setup");
+    const id = created.value.id;
+    const result = await repos.connections.update(demo.id, id, { nickname: "Fresh" }, { meteringMode: "time_of_use", multiplier: "3.0000" });
     expect(result.ok).toBe(true);
-    const meters = await repos.meters.listByConnection(demo.id, home.id);
+    const meters = await repos.meters.listByConnection(demo.id, id);
     expect(meters).toHaveLength(1);
     expect(meters[0]).toMatchObject({ meteringMode: "time_of_use", multiplier: "3.0000" });
+  });
+
+  it("locks metering mode and multiplier once the meter has readings (Phase 2 item A)", async () => {
+    const { repos } = createTestContext();
+    const [home] = await repos.connections.listByUser(demo.id);
+    const [active] = (await repos.meters.listByConnection(demo.id, home.id)).filter((m) => m.removedAt === null);
+    const changed = await repos.connections.update(demo.id, home.id, { nickname: "Home" }, { multiplier: "2.0000" });
+    expect(!changed.ok && changed.error.code).toBe("CONFLICT");
+    const mode = await repos.connections.update(demo.id, home.id, { nickname: "Home" }, { meteringMode: "time_of_use" });
+    expect(!mode.ok && mode.error.code).toBe("CONFLICT");
+    // Saving the same values (the edit form always sends them) is still allowed.
+    const same = await repos.connections.update(demo.id, home.id, { nickname: "Home renamed" }, { meteringMode: active.meteringMode, multiplier: active.multiplier });
+    expect(same.ok).toBe(true);
+    const [after] = (await repos.meters.listByConnection(demo.id, home.id)).filter((m) => m.removedAt === null);
+    expect(after).toMatchObject({ meteringMode: active.meteringMode, multiplier: active.multiplier });
   });
 
   it("never returns another user's meters", async () => {

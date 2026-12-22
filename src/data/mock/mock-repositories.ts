@@ -15,7 +15,11 @@ import type { AuthUser } from "@/domain/auth/types";
 import type { ConnectionRecord, MeterRecord, NewMeterRecord } from "@/domain/connections/types";
 import { err, ok, type Result } from "@/types/result";
 
-import { MockDatabaseError, type MockDatabase, type MockDatabaseState } from "./mock-database";
+import { createMockBillRepository } from "./mock-bill-repository";
+import { cascadeConnection, createMockContext } from "./mock-context";
+import type { MockDatabase } from "./mock-database";
+import { createMockDocumentRepository } from "./mock-document-repository";
+import { createMockReadingRepository } from "./mock-reading-repository";
 
 /** Where the mock auth adapter keeps its session token (a cookie in the app, memory in tests). */
 export interface SessionStore {
@@ -44,7 +48,8 @@ export interface MockRepositoryDependencies {
 
 const INVALID_CREDENTIALS = "The email or password you entered is incorrect.";
 const CONNECTION_NOT_FOUND = "Connection not found.";
-const SAVE_FAILED = "Your change could not be saved. Nothing was changed; please try again.";
+export const METER_SETTINGS_LOCKED =
+  "The metering mode and multiplier are locked because this meter already has readings. Use \"Correct meter settings\" or \"Replace meter\" instead.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function createMockRepositories(deps: MockRepositoryDependencies): Repositories {
@@ -54,18 +59,11 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
   const { db } = deps;
 
   /**
-   * Runs a write. A failed save rolls back (the mock database discards the
-   * draft) and is reported as UNAVAILABLE — never as success.
+   * Runs a write. An error result or a failed save rolls back (the draft is
+   * discarded); a failed save is reported as UNAVAILABLE — never as success.
    */
-  async function write<T>(fn: (draft: MockDatabaseState) => Result<T>): Promise<Result<T>> {
-    try {
-      return await db.transaction(fn);
-    } catch (error) {
-      if (!(error instanceof MockDatabaseError)) throw error;
-      logger.error(`[bijliwise] ${error.message}`);
-      return err("UNAVAILABLE", SAVE_FAILED);
-    }
-  }
+  const context = createMockContext({ db, now, newId, logger });
+  const { write } = context;
 
   const auth: AuthRepository = {
     async signInWithPassword({ email, password }) {
@@ -192,6 +190,17 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
 
         if (activeMeter) {
           const meter = s.meters.find((m) => m.connectionId === id && m.removedAt === null);
+          const changesSettings =
+            meter &&
+            ((activeMeter.meteringMode !== undefined && activeMeter.meteringMode !== meter.meteringMode) ||
+              (activeMeter.multiplier !== undefined && activeMeter.multiplier !== meter.multiplier));
+          // Mirrors meters_lock_settings_with_readings: past usage must not change silently.
+          if (changesSettings && s.readings.some((r) => r.meterId === meter.id)) {
+            return err("CONFLICT", METER_SETTINGS_LOCKED, {
+              meteringMode: [METER_SETTINGS_LOCKED],
+              multiplier: [METER_SETTINGS_LOCKED],
+            });
+          }
           if (meter) {
             if (activeMeter.meteringMode !== undefined) meter.meteringMode = activeMeter.meteringMode;
             if (activeMeter.multiplier !== undefined) meter.multiplier = activeMeter.multiplier;
@@ -210,9 +219,9 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
         const index = s.connections.findIndex((c) => c.id === id && c.userId === userId);
         if (index === -1) return err("NOT_FOUND", CONNECTION_NOT_FOUND);
         s.connections.splice(index, 1);
-        // Mirrors ON DELETE CASCADE from meters to electricity_connections.
-        s.meters = s.meters.filter((m) => m.connectionId !== id);
-        return ok({ id });
+        // Mirrors ON DELETE CASCADE (meters, readings, bills, documents, …).
+        const documents = cascadeConnection(s, id);
+        return ok({ id, documents });
       });
     },
   };
@@ -252,5 +261,15 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
     },
   };
 
-  return { auth, profiles, connections, meters, providers, tariffCategories };
+  return {
+    auth,
+    profiles,
+    connections,
+    meters,
+    providers,
+    tariffCategories,
+    readings: createMockReadingRepository(context),
+    bills: createMockBillRepository(context),
+    documents: createMockDocumentRepository(context),
+  };
 }

@@ -19,5 +19,8 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|webp|ico)$).*)"],
+  // /api is excluded: route handlers check the session themselves, and the
+  // proxy would buffer (and above 10 MB silently truncate) upload bodies.
+  // /vendor holds the self-hosted OCR and PDF assets.
+  matcher: ["/((?!api/|_next/static|_next/image|vendor/|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|webp|ico)$).*)"],
 };

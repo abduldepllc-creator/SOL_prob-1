@@ -34,6 +34,9 @@ const check = (condition, okMessage, failMessage = okMessage) => (condition ? pa
 // --- Privilege allow-list (the intended end state) ----------------------------
 // "PRIV" is a table-level privilege, "PRIV(column)" a column-level one.
 const METER_COLUMNS = ["serial_number", "metering_mode", "multiplier", "installed_at", "removed_at"];
+const BILL_COLUMNS = ["billing_month", "issue_date", "reading_date", "due_date", "units_billed", "amount_payable_paisa",
+  "amount_after_due_date_paisa", "tariff_category_id", "field_sources"];
+const cols = (priv, ...columns) => columns.map((c) => `${priv}(${c})`);
 const ALLOWED = {
   providers: { anon: ["SELECT"], authenticated: ["SELECT"] },
   tariff_categories: { anon: ["SELECT"], authenticated: ["SELECT"] },
@@ -45,6 +48,44 @@ const ALLOWED = {
       ...["connection_id", "user_id", ...METER_COLUMNS].map((c) => `INSERT(${c})`),
       ...METER_COLUMNS.map((c) => `UPDATE(${c})`),
     ],
+  },
+  // Phase 2. Readings and their values are append-only: no UPDATE or DELETE.
+  meter_readings: {
+    authenticated: ["SELECT", ...cols("INSERT", "id", "user_id", "connection_id", "meter_id", "read_at", "kind", "source", "status", "supersedes_id", "correction_reason", "notes")],
+  },
+  reading_register_values: {
+    authenticated: ["SELECT", ...cols("INSERT", "reading_id", "user_id", "register", "value", "rolled_over", "dial_digits")],
+  },
+  bills: {
+    authenticated: [
+      "SELECT",
+      "DELETE",
+      ...cols("INSERT", "id", "user_id", "connection_id", ...BILL_COLUMNS, "entry_method"),
+      ...cols("UPDATE", ...BILL_COLUMNS),
+    ],
+  },
+  bill_register_readings: {
+    authenticated: ["SELECT", "DELETE", ...cols("INSERT", "bill_id", "user_id", "register", "previous_reading", "current_reading")],
+  },
+  bill_line_items: {
+    authenticated: ["SELECT", "DELETE", ...cols("INSERT", "bill_id", "user_id", "position", "type", "label", "amount_paisa")],
+  },
+  documents: {
+    authenticated: [
+      "SELECT",
+      "DELETE",
+      ...cols("INSERT", "id", "user_id", "connection_id", "kind", "mime_type", "byte_size", "storage_path", "bill_id", "reading_id"),
+      ...cols("UPDATE", "bill_id", "reading_id"),
+    ],
+  },
+  ocr_extractions: {
+    authenticated: [
+      "SELECT",
+      ...cols("INSERT", "user_id", "bill_id", "document_id", "engine", "parser_id", "parser_tested_on_real_sample", "page_count", "duration_ms", "field_confidence", "reference_check"),
+    ],
+  },
+  meter_setting_corrections: {
+    authenticated: ["SELECT", ...cols("INSERT", "user_id", "connection_id", "meter_id", "setting", "new_value", "reason")],
   },
 };
 const CLIENT_ROLES = ["anon", "authenticated", "public"];
@@ -119,6 +160,21 @@ await db.exec(`
   alter default privileges in schema public grant all on tables    to anon, authenticated, service_role;
   alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
   alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+
+  -- Minimal stand-in for Supabase Storage (owned by Supabase in production).
+  -- Only the bucket row, the policies and storage.foldername() can be checked
+  -- here; the real Storage API must be tested on a Supabase project.
+  create schema storage;
+  create table storage.buckets (id text primary key, name text not null, public boolean not null default false,
+    file_size_limit bigint, allowed_mime_types text[]);
+  create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets (id),
+    name text not null, owner uuid);
+  alter table storage.objects enable row level security;
+  create function storage.foldername(name text) returns text[] language sql immutable as
+    $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
+  grant usage on schema storage to anon, authenticated;
+  grant select on storage.buckets to anon, authenticated;
+  grant select, insert, update, delete on storage.objects to anon, authenticated; -- as on Supabase; policies decide
 `);
 
 // Self-test: under the emulated defaults a brand-new table IS exposed, so the
@@ -286,13 +342,218 @@ for (const table of ["profiles", "electricity_connections", "meters"]) {
   await expectError(`anon cannot read ${table}`, () => as("anon", null, `select * from ${table}`), /permission denied/);
 }
 
+// =====================================================================================
+// Phase 2: meter readings, setting corrections, replacement, bills, documents, OCR, storage
+// =====================================================================================
+const a2 = randomUUID();
+await asUser(A, connectionSql(a2, A, "fpA2", { nick: "Readings" }) +
+  `insert into meters (connection_id, user_id, metering_mode, multiplier, installed_at) values ('${a2}', '${A}', 'standard', 1, '2025-01-01');`);
+const meterA2 = (await asUser(A, `select id from meters where connection_id = '${a2}'`))[0].id;
+const meterB1 = (await asUser(B, `select id from meters where connection_id = '${b1}' and removed_at is null`))[0].id;
+
+/** A reading and its register values in one transaction. */
+const readingSql = (id, uid, connectionId, meterId, readAt, values, extra = {}) => {
+  const columns = ["id", "user_id", "connection_id", "meter_id", "read_at", ...Object.keys(extra)];
+  const vals = [id, uid, connectionId, meterId, readAt, ...Object.values(extra)].map((v) => (v === null ? "null" : `'${v}'`));
+  const rows = values.map(([register, value, rolled = false, digits = null]) =>
+    `('${id}', '${uid}', '${register}', ${value}, ${rolled}, ${digits ?? "null"})`);
+  return `insert into meter_readings (${columns.join(", ")}) values (${vals.join(", ")});` +
+    (rows.length ? `insert into reading_register_values (reading_id, user_id, register, value, rolled_over, dial_digits) values ${rows.join(", ")};` : "");
+};
+const r1 = randomUUID();
+await asUser(A, readingSql(r1, A, a2, meterA2, "2026-01-05 10:00+05", [["total", 1000]]));
+pass("owner can add a reading with its register values in one transaction");
+await asUser(A, readingSql(randomUUID(), A, a2, meterA2, "2026-01-15 10:00+05", [["total", 1100]]));
+await expectError("a reading without register values is rejected at commit",
+  () => asUser(A, readingSql(randomUUID(), A, a2, meterA2, "2026-01-20 10:00+05", [])), /must have exactly the registers/);
+await expectError("registers must match the metering mode (peak on a standard meter)",
+  () => asUser(A, readingSql(randomUUID(), A, a2, meterA2, "2026-01-21 10:00+05", [["peak", 5]])), /must have exactly the registers/);
+await expectError("register values cannot be appended to an existing reading",
+  () => asUser(A, `insert into reading_register_values (reading_id, user_id, register, value) values ('${r1}', '${A}', 'peak', 1)`),
+  /only be added together with their reading/);
+await expectError("clients cannot update readings", () => asUser(A, `update meter_readings set notes = 'x' where id = '${r1}'`), /permission denied/);
+await expectError("clients cannot delete readings", () => asUser(A, `delete from meter_readings where id = '${r1}'`), /permission denied/);
+await expectError("clients cannot change register values",
+  () => asUser(A, `update reading_register_values set value = 1 where reading_id = '${r1}'`), /permission denied/);
+await expectError("even the table owner cannot update a reading", () => db.exec(`update meter_readings set notes = 'x' where id = '${r1}'`), /append-only/);
+await expectError("even the table owner cannot delete a single reading", () => db.exec(`delete from meter_readings where id = '${r1}'`), /append-only/);
+await expectError("future readings are rejected",
+  () => asUser(A, readingSql(randomUUID(), A, a2, meterA2, new Date(Date.now() + 86_400_000).toISOString(), [["total", 1200]])), /future/);
+await expectError("duplicate reading time on the same meter is rejected",
+  () => asUser(A, readingSql(randomUUID(), A, a2, meterA2, "2026-01-05 10:00+05", [["total", 1001]])), /already has a reading/);
+await expectError("readings before the meter was installed are rejected (Karachi date)",
+  () => asUser(A, readingSql(randomUUID(), A, a2, meterA2, "2024-12-31 23:30+05", [["total", 1]])), /before the meter was installed/);
+await asUser(A, readingSql(randomUUID(), A, a2, meterA2, "2025-01-01 00:30+05", [["total", 1]]));
+pass("a reading just after Karachi midnight on the installation day is accepted");
+
+const c1 = randomUUID();
+await asUser(A, readingSql(c1, A, a2, meterA2, "2026-01-05 10:00+05", [["total", 1010]],
+  { source: "correction", supersedes_id: r1, correction_reason: "Typo in the original reading" }));
+const hist = await asUser(A, `select count(*)::int n from meter_readings where meter_id = '${meterA2}'`);
+check(hist[0].n === 4, "a correction supersedes the original, which stays in history", `history ${JSON.stringify(hist)}`);
+await expectError("a reading can only be superseded once",
+  () => asUser(A, readingSql(randomUUID(), A, a2, meterA2, "2026-01-06 10:00+05", [["total", 1020]],
+    { source: "correction", supersedes_id: r1, correction_reason: "again" })), /meter_readings_supersedes_once/);
+await expectError("a correction needs a reason",
+  () => asUser(A, readingSql(randomUUID(), A, a2, meterA2, "2026-01-05 10:00+05", [["total", 1020]],
+    { source: "correction", supersedes_id: c1 })), /meter_readings_correction_shape/);
+await expectError("cannot add a reading to another user's meter",
+  () => asUser(A, readingSql(randomUUID(), A, a2, meterB1, "2026-02-01 10:00+05", [["total", 1]])), /meter_readings_meter_fk/);
+await expectError("cannot add a reading for another user",
+  () => asUser(A, readingSql(randomUUID(), B, b1, meterB1, "2026-02-01 10:00+05", [["total", 1]])), /row-level security/);
+const readingsSeenByB = await asUser(B, `select id from meter_readings where connection_id = '${a2}'`);
+const valuesSeenByB = await asUser(B, `select reading_id from reading_register_values where user_id = '${A}'`);
+check(readingsSeenByB.length === 0 && valuesSeenByB.length === 0, "user B cannot see user A's readings or values", "reading isolation");
+
+// Metering settings are locked once readings exist; corrections are recorded.
+await expectError("multiplier is locked once the meter has readings",
+  () => asUser(A, `update meters set multiplier = 2 where id = '${meterA2}'`), /locked once a meter has readings/);
+await expectError("metering mode is locked once the meter has readings",
+  () => asUser(A, `update meters set metering_mode = 'time_of_use' where id = '${meterA2}'`), /locked once a meter has readings/);
+const serialOk = await asUser(A, `update meters set serial_number = 'SN-1' where id = '${meterA2}' returning id`);
+check(serialOk.length === 1, "other meter fields stay editable", "serial update");
+await asUser(A, `insert into meter_setting_corrections (user_id, connection_id, meter_id, setting, new_value, reason)
+  values ('${A}', '${a2}', '${meterA2}', 'multiplier', '2', 'Multiplier was entered wrongly')`);
+const corrected = await asUser(A, `select m.multiplier::text mult, c.old_value, c.new_value from meters m
+  join meter_setting_corrections c on c.meter_id = m.id where m.id = '${meterA2}'`);
+check(corrected[0]?.mult === "2.0000" && corrected[0]?.old_value === "1.0000" && corrected[0]?.new_value === "2",
+  "a recorded correction updates the meter and keeps the old and new value", `correction ${JSON.stringify(corrected)}`);
+await expectError("a correction to the same value is rejected",
+  () => asUser(A, `insert into meter_setting_corrections (user_id, connection_id, meter_id, setting, new_value, reason)
+    values ('${A}', '${a2}', '${meterA2}', 'multiplier', '2.0000', 'no change')`), /same as the current value/);
+await expectError("clients cannot forge the old value of a correction",
+  () => asUser(A, `insert into meter_setting_corrections (user_id, connection_id, meter_id, setting, old_value, new_value, reason)
+    values ('${A}', '${a2}', '${meterA2}', 'multiplier', '9', '3', 'forged')`), /permission denied/);
+await expectError("corrections are append-only",
+  () => asUser(A, `update meter_setting_corrections set reason = 'x'`), /permission denied/);
+await expectError("cannot correct another user's meter",
+  () => asUser(A, `insert into meter_setting_corrections (user_id, connection_id, meter_id, setting, new_value, reason)
+    values ('${A}', '${a2}', '${meterB1}', 'multiplier', '3', 'not mine')`), /meter not found/);
+
+// Atomic meter replacement.
+const replaceSql = (closing, opening = `[{"register":"peak","value":"0"},{"register":"off_peak","value":"0"}]`) =>
+  `select public.replace_meter('${a2}', '${meterA2}', '2026-02-01 09:00+05', '${closing}', '2026-02-01',
+    'NEW-TOU-1', 'time_of_use', 1, '2026-02-01 10:00+05', '${opening}', 'Meter changed by the provider') as id`;
+await expectError("a failed replacement changes nothing (wrong closing registers)",
+  () => asUser(A, replaceSql(`[{"register":"peak","value":"1200"}]`)), /must have exactly the registers/);
+const afterFailed = await asUser(A, `select count(*)::int meters, count(*) filter (where removed_at is null and id = '${meterA2}')::int old_active
+  from meters where connection_id = '${a2}'`);
+check(afterFailed[0].meters === 1 && afterFailed[0].old_active === 1, "after a failed replacement the old meter is still the active one", JSON.stringify(afterFailed));
+const replaced = await asUser(A, replaceSql(`[{"register":"total","value":"1200"}]`));
+const meterState = await asUser(A, `select id, removed_at::text, metering_mode::text from meters where connection_id = '${a2}' order by created_at`);
+const replacementReadings = await asUser(A, `select kind::text from meter_readings where connection_id = '${a2}' and source = 'meter_replacement' order by read_at`);
+check(meterState.length === 2 && meterState[0].removed_at === "2026-02-01" && meterState[1].id === replaced[0].id &&
+  meterState[1].metering_mode === "time_of_use" && replacementReadings.map((r) => r.kind).join() === "closing,opening",
+  "replace_meter closes the old meter, saves the final and opening readings and starts the new meter in one call",
+  `replacement ${JSON.stringify({ meterState, replacementReadings })}`);
+await expectError("anon cannot call replace_meter", () => as("anon", null, replaceSql("[]")), /permission denied/);
+await expectError("cannot replace another user's meter",
+  () => asUser(B, replaceSql(`[{"register":"total","value":"1300"}]`)), /row-level security|not the active meter|violates/);
+
+// Bills.
+const bill1 = randomUUID();
+const billSql = (id, uid, connectionId, month, extra = "") => `insert into bills (id, user_id, connection_id, billing_month, amount_payable_paisa, field_sources)
+  values ('${id}', '${uid}', '${connectionId}', '${month}', 1642150, ${extra || `'{"amountPayable":"extracted"}'`});`;
+await asUser(A, billSql(bill1, A, a2, "2026-01-01") +
+  `insert into bill_register_readings (bill_id, user_id, register, previous_reading, current_reading) values ('${bill1}', '${A}', 'total', 10250, 10560);
+   insert into bill_line_items (bill_id, user_id, position, type, label, amount_paisa) values
+     ('${bill1}', '${A}', 0, 'energy', 'Cost of electricity', 1240000), ('${bill1}', '${A}', 1, 'credit', 'Relief', -5000);`);
+pass("owner can add a bill with register readings and line items");
+await expectError("one bill per connection and month", () => asUser(A, billSql(randomUUID(), A, a2, "2026-01-01")), /bills_connection_month_unique/);
+await expectError("billing month must be the first day", () => asUser(A, billSql(randomUUID(), A, a2, "2026-02-15")), /bills_billing_month_first_day/);
+await expectError("field sources accept only extracted/corrected/manual",
+  () => asUser(A, billSql(randomUUID(), A, a2, "2026-03-01", `'{"amountPayable":"REFERENCE 0711234"}'`)), /bills_field_sources_shape/);
+await expectError("field sources cannot hold large text",
+  () => asUser(A, billSql(randomUUID(), A, a2, "2026-03-01", `'{"x${"y".repeat(1100)}":"manual"}'`)), /bills_field_sources_shape/);
+await expectError("cannot add a bill to another user's connection", () => asUser(A, billSql(randomUUID(), A, b1, "2026-01-01")), /bills_connection_owner_fk/);
+await expectError("cannot add line items to another user's bill",
+  () => asUser(B, `insert into bill_line_items (bill_id, user_id, position, type, label, amount_paisa) values ('${bill1}', '${B}', 5, 'other', 'x', 1)`),
+  /bill_line_items_bill_fk/);
+const billSeenByB = await asUser(B, `select id from bills union all select bill_id from bill_line_items union all select bill_id from bill_register_readings`);
+check(billSeenByB.length === 0, "user B cannot see user A's bills, line items or bill readings", "bill isolation");
+const billUpdByB = await asUser(B, `update bills set amount_payable_paisa = 1 where id = '${bill1}' returning id`);
+const billDelByB = await asUser(B, `delete from bills where id = '${bill1}' returning id`);
+check(billUpdByB.length === 0 && billDelByB.length === 0, "user B cannot update or delete user A's bill", "bill cross write");
+await expectError("cannot move a bill to another connection", () => asUser(A, `update bills set connection_id = '${a1}' where id = '${bill1}'`), /permission denied/);
+
+// Documents.
+const docSql = (id, uid, connectionId, { kind = "bill", folder = uid, bill = null, reading = null, mime = "application/pdf" } = {}) =>
+  `insert into documents (id, user_id, connection_id, kind, mime_type, byte_size, storage_path, bill_id, reading_id)
+   values ('${id}', '${uid}', '${connectionId}', '${kind}', '${mime}', 1024, '${folder}/${id}.${mime === "application/pdf" ? "pdf" : "jpg"}',
+   ${bill ? `'${bill}'` : "null"}, ${reading ? `'${reading}'` : "null"});`;
+const doc1 = randomUUID();
+await asUser(A, docSql(doc1, A, a2, { bill: bill1 }));
+pass("owner can add a document attached to own bill");
+await expectError("document files must live in the owner's folder", () => asUser(A, docSql(randomUUID(), A, a2, { folder: B })), /documents_storage_path_owner/);
+const bBill = randomUUID();
+await asUser(B, billSql(bBill, B, b1, "2026-01-01"));
+await expectError("cannot attach a document to another user's bill", () => asUser(A, docSql(randomUUID(), A, a2, { bill: bBill })), /documents_bill_fk/);
+await expectError("cannot attach a photo to a reading of another connection",
+  () => asUser(A, docSql(randomUUID(), A, a1, { kind: "meter_photo", reading: r1, mime: "image/jpeg" })), /documents_reading_fk/);
+await expectError("a meter photo cannot be a PDF",
+  () => asUser(A, docSql(randomUUID(), A, a2, { kind: "meter_photo", reading: r1 })), /documents_photo_is_image/);
+const bill2 = randomUUID();
+await asUser(A, billSql(bill2, A, a2, "2026-02-01"));
+await expectError("a document cannot be moved to another bill", () => asUser(A, `update documents set bill_id = '${bill2}' where id = '${doc1}'`), /cannot be moved/);
+const docSeenByB = await asUser(B, `select id from documents`);
+check(docSeenByB.length === 0, "user B cannot see user A's documents", "document isolation");
+
+// OCR extraction metadata.
+const ocrSql = (uid, bill, confidence = `'{"amountPayable":0.92}'`) => `insert into ocr_extractions
+  (user_id, bill_id, document_id, engine, parser_id, page_count, field_confidence, reference_check)
+  values ('${uid}', '${bill}', '${doc1}', 'tesseract', 'generic', 1, ${confidence}, 'match');`;
+await asUser(A, ocrSql(A, bill1));
+pass("owner can record OCR extraction metadata");
+await expectError("OCR metadata cannot hold text (only confidence numbers)",
+  () => asUser(A, ocrSql(A, bill2, `'{"raw":"REFERENCE NO 07 11234 1234567"}'`)), /ocr_extractions_field_confidence_shape/);
+await expectError("cannot record OCR metadata for another user's bill", () => asUser(B, ocrSql(B, bill2)), /ocr_extractions_bill_fk/);
+const ocrColumns = await db.query(`select column_name from information_schema.columns where table_schema = 'public'
+  and column_name ~* '(raw|ocr)_?text|full_text|content'`);
+check(ocrColumns.rows.length === 0, "no column stores raw OCR text", `columns ${JSON.stringify(ocrColumns.rows)}`);
+
+// Deleting a bill removes its line items, bill readings, documents and OCR metadata.
+await asUser(A, `delete from bills where id = '${bill1}'`);
+const billLeft = await asUser(A, `select (select count(*) from bill_line_items where bill_id = '${bill1}')::int li,
+  (select count(*) from bill_register_readings where bill_id = '${bill1}')::int br,
+  (select count(*) from documents where id = '${doc1}')::int d, (select count(*) from ocr_extractions where bill_id = '${bill1}')::int o`);
+check(Object.values(billLeft[0]).every((n) => n === 0), "deleting a bill cascades to its line items, readings, documents and OCR metadata", JSON.stringify(billLeft));
+
+// Storage bucket and policies (stand-in; see migration 0012).
+const bucket = await db.query(`select public, file_size_limit from storage.buckets where id = 'bijliwise-documents'`);
+check(bucket.rows[0]?.public === false && Number(bucket.rows[0]?.file_size_limit) === 10485760, "documents bucket is private with a 10 MB limit", JSON.stringify(bucket.rows));
+await db.exec(`insert into storage.objects (bucket_id, name) values ('bijliwise-documents', '${A}/${randomUUID()}.pdf'), ('bijliwise-documents', '${B}/${randomUUID()}.pdf')`);
+const objectsSeenByA = await asUser(A, `select name from storage.objects`);
+check(objectsSeenByA.length === 1 && objectsSeenByA[0].name.startsWith(`${A}/`), "users see only storage objects in their own folder", JSON.stringify(objectsSeenByA));
+await expectError("clients cannot upload directly to storage (server route only)",
+  () => asUser(A, `insert into storage.objects (bucket_id, name) values ('bijliwise-documents', '${A}/x.pdf')`), /row-level security/);
+const objectDelByA = await asUser(A, `delete from storage.objects where name like '${B}/%' returning name`);
+check(objectDelByA.length === 0, "users cannot delete another user's storage objects", "storage cross delete");
+const objectsSeenByAnon = await as("anon", null, `select name from storage.objects`);
+check(objectsSeenByAnon.length === 0, "anon sees no storage objects", JSON.stringify(objectsSeenByAnon));
+
+// Deleting a connection removes its append-only readings too (cascade is allowed).
+await asUser(A, `delete from electricity_connections where id = '${a2}'`);
+const connLeft = await db.query(`select (select count(*) from meter_readings where connection_id = '${a2}')::int r,
+  (select count(*) from meter_setting_corrections where connection_id = '${a2}')::int c,
+  (select count(*) from bills where connection_id = '${a2}')::int b`);
+check(Object.values(connLeft.rows[0]).every((n) => n === 0), "deleting a connection cascades through readings, corrections and bills", JSON.stringify(connLeft.rows[0]));
+
+// Data for the account-deletion cascade below.
+const a3 = randomUUID();
+await asUser(A, connectionSql(a3, A, "fpA3", { nick: "Cascade" }) + meterSql(a3, A));
+const meterA3 = (await asUser(A, `select id from meters where connection_id = '${a3}'`))[0].id;
+await asUser(A, readingSql(randomUUID(), A, a3, meterA3, "2026-03-01 10:00+05", [["total", 5]]) + billSql(randomUUID(), A, a3, "2026-03-01"));
+
 // --- Cascade on account deletion ------------------------------------------------------------
 await db.exec(`delete from auth.users where id = '${A}'`);
 const left = await db.query(`select (select count(*) from profiles where id = '${A}')::int p,
   (select count(*) from electricity_connections where user_id = '${A}')::int c,
-  (select count(*) from meters where user_id = '${A}')::int m`);
-check(left.rows[0].p === 0 && left.rows[0].c === 0 && left.rows[0].m === 0,
-  "deleting auth user cascades to profile, connections and meters", `cascade ${JSON.stringify(left.rows[0])}`);
+  (select count(*) from meters where user_id = '${A}')::int m,
+  (select count(*) from meter_readings where user_id = '${A}')::int r,
+  (select count(*) from reading_register_values where user_id = '${A}')::int v,
+  (select count(*) from bills where user_id = '${A}')::int b`);
+check(Object.values(left.rows[0]).every((n) => n === 0),
+  "deleting auth user cascades to profile, connections, meters, readings and bills", `cascade ${JSON.stringify(left.rows[0])}`);
 
 console.log(failures === 0 ? "\nALL SQL CHECKS PASSED" : `\n${failures} SQL CHECK(S) FAILED`);
 await db.close();

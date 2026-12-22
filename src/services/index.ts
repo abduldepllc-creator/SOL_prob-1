@@ -1,13 +1,18 @@
 import "server-only";
 
-import { getRepositories, isMockAdapter } from "@/data";
+import { getServerEnv } from "@/config/env";
+import { getFileStorage, getRepositories, isMockAdapter } from "@/data";
 import { PRIMARY_DEMO_ACCOUNT } from "@/data/mock/demo-accounts";
 import { getReferenceNumberProtector } from "@/lib/security/protector";
 
 import { createAuthService } from "./auth-service";
+import { createBillService } from "./bill-service";
 import { createConnectionService } from "./connection-service";
 import { createDashboardService } from "./dashboard-service";
+import { createDocumentService } from "./document-service";
 import { createProfileService } from "./profile-service";
+import { createReadingService } from "./reading-service";
+import { createUsageService } from "./usage-service";
 
 /**
  * Service composition root. Server components and server actions call
@@ -15,7 +20,10 @@ import { createProfileService } from "./profile-service";
  */
 function buildServices() {
   const repos = getRepositories();
-  const connections = createConnectionService({ repos, protector: getReferenceNumberProtector() });
+  const protector = getReferenceNumberProtector();
+  const documents = createDocumentService({ repos, files: getFileStorage() });
+  const connections = createConnectionService({ repos, protector, documents });
+  const usage = createUsageService({ repos, missingReadingThresholdDays: getServerEnv().missingReadingThresholdDays });
   return {
     auth: createAuthService({
       repos,
@@ -25,7 +33,11 @@ function buildServices() {
     }),
     profiles: createProfileService({ repos }),
     connections,
-    dashboard: createDashboardService({ repos, connections }),
+    documents,
+    readings: createReadingService({ repos }),
+    bills: createBillService({ repos, protector, documents }),
+    usage,
+    dashboard: createDashboardService({ repos, connections, usage }),
   };
 }
 

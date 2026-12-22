@@ -36,6 +36,7 @@ async function EditConnection({ params }: { params: Promise<{ id: string }> }) {
             tariffCategories={options.tariffCategories}
             maskedReferenceNumber={c.referenceNumberMasked}
             cancelHref={`/connections/${c.id}`}
+            meterSettingsLockedFor={c.meter?.settingsLocked ? c.id : undefined}
             initialValues={{
               nickname: c.nickname,
               providerId: c.provider?.id ?? "",

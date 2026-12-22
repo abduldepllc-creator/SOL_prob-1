@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DEMO_ACCOUNTS } from "@/data/mock/demo-accounts";
 import { createConnectionService } from "@/services/connection-service";
 import { createDashboardService } from "@/services/dashboard-service";
+import { createUsageService } from "@/services/usage-service";
 
 import { createTestContext } from "../../support/test-repositories";
 
@@ -150,16 +151,31 @@ describe("connection service", () => {
 });
 
 describe("dashboard service", () => {
-  it("combines real connection data with clearly marked illustrative content", async () => {
+  it("shows usage calculated from the user's own readings, with no illustrative figures", async () => {
     const ctx = createTestContext();
     const connections = createConnectionService({ repos: ctx.repos, protector: ctx.protector });
-    const dashboard = createDashboardService({ repos: ctx.repos, connections });
+    const usage = createUsageService({ repos: ctx.repos, now: () => new Date("2026-12-01T12:00:00Z") });
+    const dashboard = createDashboardService({ repos: ctx.repos, connections, usage });
     const data = await dashboard.getDashboard(demo.id);
     expect(data.displayName).toBe("Demo Household");
     expect(data.connections).toEqual({ total: 2, active: 1, inactive: 1 });
     expect(data.primaryConnection?.nickname).toBe("Home (Demo)");
-    expect(data.recentActivity.every((a) => a.href.startsWith("/connections/"))).toBe(true);
-    expect(data.illustration.kind).toBe("illustrative");
-    expect(data.illustration.disclaimer).toMatch(/illustrative/i);
+    expect(data).not.toHaveProperty("illustration");
+    // Only active connections are summarized; Home (Demo) has seeded readings.
+    expect(data.usage.map((u) => u.nickname)).toEqual(["Home (Demo)"]);
+    expect(data.usage[0].hasUsage).toBe(true);
+    expect(data.usage[0].last30.dailyAverage).toMatch(/^\d+\.\d{6}$/);
+    expect(data.progress).toEqual({ hasReadings: true, hasBills: true });
+    expect(data.recentActivity.length).toBeGreaterThan(0);
+  });
+
+  it("returns an empty usage summary for a user without readings", async () => {
+    const ctx = createTestContext();
+    const connections = createConnectionService({ repos: ctx.repos, protector: ctx.protector });
+    const usage = createUsageService({ repos: ctx.repos });
+    const created = await connections.create(demo.id, { ...validInput, referenceNumber: "05 99999 6789012 U" });
+    expect(created.ok).toBe(true);
+    const fresh = (await usage.dashboard(demo.id)).find((u) => u.nickname === "Shop");
+    expect(fresh).toMatchObject({ hasUsage: false, lastReadingAt: null, last30: { units: null, dailyAverage: null } });
   });
 });

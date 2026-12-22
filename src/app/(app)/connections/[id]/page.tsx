@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarClock, Gauge, Lock, ReceiptText, TrendingUp } from "lucide-react";
+import { ArrowLeft, Gauge, History, Lock, ReceiptText, Replace, TrendingUp, Wrench } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -26,12 +26,6 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
     </div>
   );
 }
-
-const upcoming = [
-  { icon: Gauge, title: "Meter readings", text: "Record readings to build this connection's consumption timeline." },
-  { icon: ReceiptText, title: "Bills", text: "Keep this connection's bill history, with every figure reviewable." },
-  { icon: TrendingUp, title: "Forecast", text: "Expected units and bill range before the bill arrives." },
-];
 
 async function ConnectionDetail({ params }: { params: Promise<{ id: string }> }) {
   const [{ id }, user] = await Promise.all([params, requireUser()]);
@@ -86,6 +80,11 @@ async function ConnectionDetail({ params }: { params: Promise<{ id: string }> })
                   </Detail>
                   <Detail label="Meter multiplier">
                     <span className="numeric">{formatDecimal(c.meter.multiplier)}×</span>
+                    {c.meter.settingsLocked ? (
+                      <span className="mt-0.5 flex items-center gap-1 text-xs font-normal text-muted-foreground">
+                        <Lock className="size-3" aria-hidden="true" /> Metering mode and multiplier are locked because this meter has readings.
+                      </span>
+                    ) : null}
                   </Detail>
                   {c.meter.serialNumber ? (
                     <Detail label="Meter serial number">
@@ -104,24 +103,41 @@ async function ConnectionDetail({ params }: { params: Promise<{ id: string }> })
 
         <Card className="shadow-card">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base font-semibold">
-              <CalendarClock className="size-4 text-primary" aria-hidden="true" /> Coming for this connection
-            </CardTitle>
-            <CardDescription>Available in future phases.</CardDescription>
+            <CardTitle className="text-base font-semibold">This connection</CardTitle>
+            <CardDescription>Readings, bills and meter history.</CardDescription>
           </CardHeader>
           <CardContent>
-            <ul className="space-y-4">
-              {upcoming.map(({ icon: Icon, title, text }) => (
-                <li key={title} className="flex gap-3">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-                    <Icon className="size-4" aria-hidden="true" />
-                  </span>
-                  <span className="space-y-0.5">
-                    <span className="block text-sm font-medium">{title}</span>
-                    <span className="block text-xs text-muted-foreground">{text}</span>
-                  </span>
+            <ul className="space-y-1">
+              {[
+                { icon: History, href: `/connections/${c.id}/timeline`, title: "Timeline & usage", text: "Readings, bills and meter changes with usage charts." },
+                { icon: Gauge, href: `/readings?connection=${c.id}`, title: "Record a reading", text: "Add a meter reading, with an optional photo." },
+                { icon: ReceiptText, href: `/bills/new?connection=${c.id}`, title: "Add a bill", text: "Upload a photo or PDF, or enter it manually." },
+                { icon: Replace, href: `/connections/${c.id}/meter/replace`, title: "Replace meter", text: "The provider installed a new meter." },
+                { icon: Wrench, href: `/connections/${c.id}/meter/correct`, title: "Correct meter settings", text: "Metering mode or multiplier was entered wrongly." },
+              ].map(({ icon: Icon, href, title, text }) => (
+                <li key={title}>
+                  <Link href={href} className="flex gap-3 rounded-lg p-2 transition-colors hover:bg-muted focus-visible:bg-muted">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                      <Icon className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="space-y-0.5">
+                      <span className="block text-sm font-medium">{title}</span>
+                      <span className="block text-xs text-muted-foreground">{text}</span>
+                    </span>
+                  </Link>
                 </li>
               ))}
+              <li className="flex gap-3 p-2">
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                  <TrendingUp className="size-4" aria-hidden="true" />
+                </span>
+                <span className="space-y-0.5">
+                  <span className="flex items-center gap-2 text-sm font-medium">
+                    Forecast <Badge variant="muted">Future feature</Badge>
+                  </span>
+                  <span className="block text-xs text-muted-foreground">Expected units before the bill arrives.</span>
+                </span>
+              </li>
             </ul>
           </CardContent>
         </Card>

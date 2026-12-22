@@ -30,6 +30,11 @@ export interface MeterView {
   registers: readonly MeterRegisterKind[];
   multiplier: string;
   installedAt: string | null;
+  /**
+   * True once the meter has readings: metering mode and multiplier can then
+   * only change through "Correct meter settings" (recorded) or "Replace meter".
+   */
+  settingsLocked: boolean;
 }
 
 /** What the UI receives. The reference number is only ever masked. */
@@ -60,7 +65,9 @@ export interface ConnectionFormOptions {
 }
 
 export interface ConnectionServiceDependencies {
-  repos: Pick<Repositories, "connections" | "meters" | "providers" | "tariffCategories">;
+  repos: Pick<Repositories, "connections" | "meters" | "providers" | "tariffCategories" | "readings">;
+  /** Removes stored files after a connection (and its documents) was deleted. */
+  documents?: { removeFiles(documents: readonly { storagePath: string }[]): Promise<void> };
   protector: {
     protect(raw: string, context: { userId: string; connectionId: string }): ProtectedReferenceNumber;
   };
@@ -70,7 +77,7 @@ export interface ConnectionServiceDependencies {
 
 const NOT_FOUND = "Connection not found.";
 
-function toMeterView(meter: MeterRecord | undefined): MeterView | null {
+function toMeterView(meter: MeterRecord | undefined, lockedMeterIds: ReadonlySet<string>): MeterView | null {
   if (!meter) return null;
   return {
     id: meter.id,
@@ -79,10 +86,24 @@ function toMeterView(meter: MeterRecord | undefined): MeterView | null {
     registers: registersForMeteringMode(meter.meteringMode),
     multiplier: meter.multiplier,
     installedAt: meter.installedAt,
+    settingsLocked: lockedMeterIds.has(meter.id),
   };
 }
 
-export function createConnectionService({ repos, protector, newId = () => crypto.randomUUID() }: ConnectionServiceDependencies) {
+export function createConnectionService({
+  repos,
+  protector,
+  documents,
+  newId = () => crypto.randomUUID(),
+}: ConnectionServiceDependencies) {
+  /** Meters that already have readings (their settings are locked). */
+  async function lockedMeters(userId: string, connectionId?: string): Promise<Set<string>> {
+    const readings = connectionId
+      ? await repos.readings.listByConnection(userId, connectionId)
+      : await repos.readings.listByUser(userId);
+    return new Set(readings.map((r) => r.meterId));
+  }
+
   async function lookups() {
     const [providers, categories] = await Promise.all([
       repos.providers.listActive(),
@@ -98,6 +119,7 @@ export function createConnectionService({ repos, protector, newId = () => crypto
     record: ConnectionRecord,
     maps: Awaited<ReturnType<typeof lookups>>,
     activeMeter: MeterRecord | undefined,
+    locked: ReadonlySet<string>,
   ): ConnectionView {
     const provider = maps.provider.get(record.providerId);
     const category = maps.category.get(record.tariffCategoryId);
@@ -109,7 +131,7 @@ export function createConnectionService({ repos, protector, newId = () => crypto
       referenceNumberMasked: maskReferenceNumber(record.referenceNumber.last4),
       meterType: record.meterType,
       sanctionedLoadKw: record.sanctionedLoadKw,
-      meter: toMeterView(activeMeter),
+      meter: toMeterView(activeMeter, locked),
       status: record.status,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
@@ -141,16 +163,21 @@ export function createConnectionService({ repos, protector, newId = () => crypto
 
   async function single(userId: string, record: Result<ConnectionRecord>): Promise<Result<ConnectionView>> {
     if (!record.ok) return record;
-    const [maps, meters] = await Promise.all([lookups(), repos.meters.listByConnection(userId, record.value.id)]);
-    return ok(toView(record.value, maps, meters.find((m) => m.removedAt === null)));
+    const [maps, meters, locked] = await Promise.all([
+      lookups(),
+      repos.meters.listByConnection(userId, record.value.id),
+      lockedMeters(userId, record.value.id),
+    ]);
+    return ok(toView(record.value, maps, meters.find((m) => m.removedAt === null), locked));
   }
 
   return {
     async list(userId: string): Promise<ConnectionView[]> {
-      const [records, maps, activeMeters] = await Promise.all([
+      const [records, maps, activeMeters, locked] = await Promise.all([
         repos.connections.listByUser(userId),
         lookups(),
         repos.meters.listActiveByUser(userId),
+        lockedMeters(userId),
       ]);
       const meterByConnection = new Map(activeMeters.map((m) => [m.connectionId, m]));
       return records
@@ -159,7 +186,7 @@ export function createConnectionService({ repos, protector, newId = () => crypto
             Number(a.status !== "active") - Number(b.status !== "active") ||
             a.createdAt.localeCompare(b.createdAt),
         )
-        .map((r) => toView(r, maps, meterByConnection.get(r.id)));
+        .map((r) => toView(r, maps, meterByConnection.get(r.id), locked));
     },
 
     async summarize(userId: string): Promise<ConnectionSummary> {
@@ -233,7 +260,9 @@ export function createConnectionService({ repos, protector, newId = () => crypto
       }
 
       // Metering mode and multiplier on the form correct the active meter in
-      // place (data-entry fixes). Replacing a meter is a separate, later flow.
+      // place, but only while it has no readings (historical usage must not
+      // change silently). After that the repository refuses a change with
+      // CONFLICT; the UI offers "Correct meter settings" or "Replace meter".
       const meterPatch = { meteringMode: data.meteringMode, multiplier: data.meterMultiplier };
       return single(userId, await repos.connections.update(userId, id, patch, meterPatch));
     },
@@ -247,7 +276,10 @@ export function createConnectionService({ repos, protector, newId = () => crypto
 
     async remove(userId: string, id: string): Promise<Result<{ id: string }>> {
       if (!entityIdSchema.safeParse(id).success) return err("NOT_FOUND", NOT_FOUND);
-      return repos.connections.delete(userId, id);
+      const removed = await repos.connections.delete(userId, id);
+      if (!removed.ok) return removed;
+      await documents?.removeFiles(removed.value.documents);
+      return ok({ id });
     },
   };
 }

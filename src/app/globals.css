@@ -167,4 +167,9 @@
       color-mix(in oklch, var(--demo) 6%, transparent) 10px 11px
     );
   }
+  /* Legend swatch matching the chart's "no data" hatching. */
+  .usage-gap-swatch {
+    background-color: var(--muted);
+    background-image: repeating-linear-gradient(45deg, var(--border) 0 1.5px, transparent 1.5px 4px);
+  }
 }

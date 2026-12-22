@@ -5,6 +5,7 @@ import type {
   NewConnectionRecord,
   NewMeterRecord,
 } from "@/domain/connections/types";
+import type { DocumentRecord } from "@/domain/files/types";
 import type { Result } from "@/types/result";
 
 /**
@@ -24,6 +25,8 @@ export interface ConnectionRepository {
   /**
    * Updates the connection and, when `activeMeter` is given, corrects the
    * active meter in place (or creates one if the connection has none).
+   * Refused with CONFLICT if that would change the metering mode or
+   * multiplier of a meter that already has readings (historical usage).
    */
   update(
     userId: string,
@@ -31,6 +34,6 @@ export interface ConnectionRepository {
     patch: ConnectionRecordPatch,
     activeMeter?: ActiveMeterPatch,
   ): Promise<Result<ConnectionRecord>>;
-  /** Deletes the connection and all of its meters. */
-  delete(userId: string, id: string): Promise<Result<{ id: string }>>;
+  /** Deletes the connection with its meters, readings, bills and documents; returns the documents so their files can be removed. */
+  delete(userId: string, id: string): Promise<Result<{ id: string; documents: DocumentRecord[] }>>;
 }

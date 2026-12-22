@@ -42,6 +42,12 @@ export interface ReferenceNumberContext {
 export interface ReferenceNumberProtector {
   protect(rawReferenceNumber: string, context: ReferenceNumberContext): ProtectedReferenceNumber;
   reveal(ciphertext: string, context: ReferenceNumberContext): string;
+  /**
+   * Fingerprint of a raw reference number with a specific hash key version,
+   * for comparing against a stored fingerprint without decrypting anything.
+   * Null when that key version is no longer in the keyring.
+   */
+  fingerprintWith(rawReferenceNumber: string, keyVersion: string): string | null;
 }
 
 export const PAYLOAD_VERSION = "v1";
@@ -112,6 +118,12 @@ export function createReferenceNumberProtector(keyrings: {
         fingerprintKeyVersion: keyrings.hashing.activeKeyId,
         last4: referenceNumberLast4(normalized),
       };
+    },
+
+    fingerprintWith(raw, keyVersion) {
+      const key = keyrings.hashing.keys.get(keyVersion);
+      if (!key) return null;
+      return createHmac("sha256", key).update(normalizeReferenceNumber(raw)).digest("base64url");
     },
 
     reveal(payload, context) {

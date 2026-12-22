@@ -1,4 +1,4 @@
-import { History, PencilLine, PlugZap } from "lucide-react";
+import { Gauge, History, PencilLine, PlugZap, ReceiptText } from "lucide-react";
 import Link from "next/link";
 
 import { EmptyState } from "@/components/feedback/states";
@@ -8,6 +8,8 @@ import type { ActivityItem } from "@/services/dashboard-service";
 const ICONS = {
   connection_added: PlugZap,
   connection_updated: PencilLine,
+  reading_added: Gauge,
+  bill_added: ReceiptText,
 } as const;
 
 export function RecentActivity({ items }: { items: ActivityItem[] }) {

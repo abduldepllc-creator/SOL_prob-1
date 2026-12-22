@@ -42,3 +42,6 @@ next-env.d.ts
 /supabase/.temp/
 /supabase/.branches/
 /supabase/.env
+
+# self-hosted OCR / PDF assets, copied from node_modules by scripts/copy-ocr-assets.mjs
+/public/vendor/

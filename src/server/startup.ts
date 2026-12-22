@@ -21,4 +21,12 @@ export async function prepareServer(): Promise<void> {
   // Loads (or seeds) the mock database now, so an unreadable or corrupt file
   // stops startup instead of failing on the first request.
   await initializeDataLayer();
+
+  // Removes uploads abandoned for a day and files without a record. Runs only
+  // here, before requests are served, so it never races an upload in progress.
+  const { getServices } = await import("@/services");
+  const swept = await getServices().documents.sweep();
+  if (swept.abandoned || swept.orphans) {
+    console.info(`[bijliwise] Removed ${swept.abandoned} abandoned upload(s) and ${swept.orphans} orphaned file(s).`);
+  }
 }
