@@ -1,0 +1,10 @@
+/** The authenticated identity. Deliberately narrow: no secrets, no tokens. */
+export interface AuthUser {
+  id: string;
+  email: string;
+}
+
+export interface Credentials {
+  email: string;
+  password: string;
+}

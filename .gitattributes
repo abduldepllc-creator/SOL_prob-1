@@ -1,0 +1,5 @@
+# Normalize line endings in the repository (Windows checkouts may still use CRLF locally).
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.jpg binary

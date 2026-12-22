@@ -1,0 +1,170 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/*
+ * BijliWise design tokens
+ * ----------------------------------------------------------------------------
+ * Ink navy    — structure & trust (sidebar, headings)
+ * Volt teal   — primary actions, positive control, "on track"
+ * Spark amber — electricity accents (logo, highlights), never body text
+ * Demo violet — reserved exclusively for demonstration / illustrative data
+ *
+ * Light theme only in Phase 1. Tokens are semantic so a dark theme and RTL
+ * (Urdu) can be added without touching components (components use logical
+ * spacing utilities: ps/pe/ms/me/start/end).
+ */
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-jakarta);
+  --font-heading: var(--font-jakarta);
+  --font-mono: var(--font-geist-mono);
+
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-spark: var(--spark);
+  --color-spark-soft: var(--spark-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-demo: var(--demo);
+  --color-demo-soft: var(--demo-soft);
+  --color-ink: var(--ink);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+
+  --shadow-card: 0 1px 2px 0 oklch(0.21 0.03 262 / 0.04), 0 1px 3px 0 oklch(0.21 0.03 262 / 0.06);
+  --shadow-raised: 0 4px 12px -2px oklch(0.21 0.03 262 / 0.08), 0 2px 4px -2px oklch(0.21 0.03 262 / 0.06);
+}
+
+:root {
+  --radius: 0.75rem;
+
+  --background: oklch(0.982 0.004 255);
+  --foreground: oklch(0.22 0.03 262);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.22 0.03 262);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.22 0.03 262);
+
+  --primary: oklch(0.52 0.105 178);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.955 0.012 178);
+  --secondary-foreground: oklch(0.36 0.07 182);
+  --muted: oklch(0.962 0.006 255);
+  --muted-foreground: oklch(0.5 0.022 262);
+  --accent: oklch(0.955 0.012 178);
+  --accent-foreground: oklch(0.3 0.05 182);
+  --destructive: oklch(0.56 0.2 27);
+  --border: oklch(0.918 0.009 255);
+  --input: oklch(0.885 0.012 255);
+  --ring: oklch(0.6 0.11 178);
+
+  --ink: oklch(0.21 0.04 264);
+  --spark: oklch(0.8 0.16 78);
+  --spark-soft: oklch(0.965 0.045 85);
+  --success: oklch(0.53 0.13 155);
+  --success-soft: oklch(0.96 0.04 155);
+  --warning: oklch(0.6 0.14 65);
+  --warning-soft: oklch(0.97 0.045 80);
+  --info: oklch(0.52 0.15 255);
+  --info-soft: oklch(0.96 0.025 255);
+  --demo: oklch(0.5 0.19 295);
+  --demo-soft: oklch(0.965 0.025 295);
+
+  --chart-1: oklch(0.56 0.11 178);
+  --chart-2: oklch(0.8 0.16 78);
+  --chart-3: oklch(0.52 0.15 255);
+  --chart-4: oklch(0.5 0.19 295);
+  --chart-5: oklch(0.82 0.05 178);
+
+  --sidebar: oklch(0.205 0.045 264);
+  --sidebar-foreground: oklch(0.93 0.01 260);
+  --sidebar-muted: oklch(0.68 0.03 262);
+  --sidebar-primary: oklch(0.8 0.12 178);
+  --sidebar-primary-foreground: oklch(0.2 0.04 264);
+  --sidebar-accent: oklch(0.27 0.05 264);
+  --sidebar-accent-foreground: oklch(0.98 0 0);
+  --sidebar-border: oklch(0.3 0.045 264);
+  --sidebar-ring: oklch(0.8 0.12 178);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "ss01", "cv11";
+  }
+  h1, h2, h3, h4 {
+    @apply font-heading tracking-tight text-ink;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@layer utilities {
+  /* Tabular figures for meter readings, units and money. */
+  .numeric {
+    font-variant-numeric: tabular-nums;
+  }
+  /* Diagonal hatching used behind illustrative (demo) visuals. */
+  .demo-hatch {
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 10px,
+      color-mix(in oklch, var(--demo) 6%, transparent) 10px 11px
+    );
+  }
+}

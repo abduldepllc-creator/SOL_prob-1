@@ -1,0 +1,310 @@
+"use client";
+
+import { Loader2, Lock, Save } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useActionState, useEffect, useState } from "react";
+import { toast } from "sonner";
+
+import { FormAlert, FormField, fieldA11y } from "@/components/forms/form-field";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { METER_TYPES, METERING_MODES, type ConnectionStatus } from "@/domain/connections/types";
+import type { Provider, TariffCategory } from "@/domain/providers/types";
+import { idleFormState, type FormState } from "@/lib/forms";
+import { validate } from "@/lib/validation";
+import { createConnectionSchema, updateConnectionSchema } from "@/lib/validation/connection-schemas";
+import type { FieldErrors } from "@/types/result";
+
+import { METER_TYPE_LABELS, METERING_MODE_LABELS } from "../labels";
+
+export interface ConnectionFormValues {
+  nickname: string;
+  providerId: string;
+  tariffCategoryId: string;
+  referenceNumber: string;
+  meterType: string;
+  meteringMode: string;
+  sanctionedLoadKw: string;
+  meterMultiplier: string;
+  status: ConnectionStatus;
+}
+
+export const EMPTY_CONNECTION_VALUES: ConnectionFormValues = {
+  nickname: "",
+  providerId: "",
+  tariffCategoryId: "",
+  referenceNumber: "",
+  meterType: "single_phase",
+  meteringMode: "standard",
+  sanctionedLoadKw: "",
+  meterMultiplier: "1",
+  status: "active",
+};
+
+type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
+
+const SECTOR_LABELS: Record<TariffCategory["sector"], string> = {
+  residential: "Residential",
+  commercial: "Commercial",
+  general_services: "General services",
+  industrial: "Industrial",
+  agricultural: "Agricultural",
+  other: "Other",
+};
+
+export function ConnectionForm({
+  mode,
+  action,
+  providers,
+  tariffCategories,
+  initialValues = EMPTY_CONNECTION_VALUES,
+  maskedReferenceNumber,
+  cancelHref,
+}: {
+  mode: "create" | "edit";
+  action: Action;
+  providers: Provider[];
+  tariffCategories: TariffCategory[];
+  initialValues?: ConnectionFormValues;
+  maskedReferenceNumber?: string;
+  cancelHref: string;
+}) {
+  const router = useRouter();
+  const [state, formAction, pending] = useActionState(action, idleFormState);
+  const [values, setValues] = useState<ConnectionFormValues>(initialValues);
+  const [clientErrors, setClientErrors] = useState<FieldErrors | null>(null);
+
+  useEffect(() => {
+    if (state.status === "success") {
+      toast.success(state.message);
+      if (state.redirectTo) router.push(state.redirectTo);
+    }
+  }, [state, router]);
+
+  const errors: FieldErrors = clientErrors ?? (state.status === "error" ? (state.fieldErrors ?? {}) : {});
+  // Field-level problems are shown next to the fields; the banner is for form-wide errors.
+  const formMessage =
+    state.status === "error" && !clientErrors && !state.fieldErrors ? state.message : null;
+  const set = <K extends keyof ConnectionFormValues>(key: K, value: ConnectionFormValues[K]) =>
+    setValues((v) => ({ ...v, [key]: value }));
+  const error = (key: keyof ConnectionFormValues) => errors[key]?.[0];
+
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    const schema = mode === "create" ? createConnectionSchema : updateConnectionSchema;
+    const result = validate(schema, values);
+    if (!result.ok) {
+      event.preventDefault();
+      setClientErrors(result.error.fieldErrors ?? {});
+      const first = Object.keys(result.error.fieldErrors ?? {})[0];
+      if (first) document.getElementById(first)?.focus();
+      return;
+    }
+    setClientErrors(null);
+  }
+
+  const categoriesBySector = Object.entries(
+    tariffCategories.reduce<Record<string, TariffCategory[]>>((groups, c) => {
+      (groups[c.sector] ??= []).push(c);
+      return groups;
+    }, {}),
+  ) as [TariffCategory["sector"], TariffCategory[]][];
+  const selectedCategory = tariffCategories.find((c) => c.id === values.tariffCategoryId);
+
+  return (
+    <form action={formAction} onSubmit={handleSubmit} noValidate className="space-y-8">
+      {formMessage ? <FormAlert message={formMessage} /> : null}
+
+      {/* Hidden inputs carry the values of the custom select/switch controls. */}
+      <input type="hidden" name="providerId" value={values.providerId} />
+      <input type="hidden" name="tariffCategoryId" value={values.tariffCategoryId} />
+      <input type="hidden" name="meterType" value={values.meterType} />
+      <input type="hidden" name="meteringMode" value={values.meteringMode} />
+      <input type="hidden" name="status" value={values.status} />
+
+      <fieldset className="space-y-5">
+        <legend className="mb-4 text-sm font-semibold text-ink">Connection</legend>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <FormField id="nickname" label="Nickname" hint='A name you will recognise, e.g. "Home" or "Shop".' error={error("nickname")}>
+            <Input
+              {...fieldA11y("nickname", error("nickname"), true)}
+              name="nickname"
+              maxLength={60}
+              autoComplete="off"
+              value={values.nickname}
+              onChange={(e) => set("nickname", e.target.value)}
+            />
+          </FormField>
+
+          <FormField id="providerId" label="Electricity provider" error={error("providerId")}>
+            <Select value={values.providerId} onValueChange={(v) => set("providerId", v)}>
+              <SelectTrigger {...fieldA11y("providerId", error("providerId"))} className="w-full">
+                <SelectValue placeholder="Select provider" />
+              </SelectTrigger>
+              <SelectContent>
+                {providers.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    <span className="font-semibold">{p.code}</span>
+                    <span className="text-muted-foreground"> · {p.name}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormField>
+
+          <FormField
+            id="referenceNumber"
+            label="Reference / consumer number"
+            optional={mode === "edit"}
+            className="sm:col-span-2"
+            hint={
+              mode === "edit" ? (
+                <>
+                  Currently <span className="font-mono">{maskedReferenceNumber}</span>. Leave blank to keep it, or
+                  enter a new number to replace it.
+                </>
+              ) : (
+                "As printed on your bill. Stored encrypted and only ever shown masked."
+              )
+            }
+            error={error("referenceNumber")}
+          >
+            <div className="relative">
+              <Lock className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <Input
+                {...fieldA11y("referenceNumber", error("referenceNumber"), true)}
+                name="referenceNumber"
+                autoComplete="off"
+                spellCheck={false}
+                inputMode="text"
+                placeholder={mode === "edit" ? "Leave blank to keep current number" : "e.g. 12 34567 1234567"}
+                className="ps-9 font-mono"
+                value={values.referenceNumber}
+                onChange={(e) => set("referenceNumber", e.target.value)}
+              />
+            </div>
+          </FormField>
+        </div>
+      </fieldset>
+
+      <fieldset className="space-y-5">
+        <legend className="mb-4 text-sm font-semibold text-ink">Tariff and meter</legend>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <FormField
+            id="tariffCategoryId"
+            label="Tariff category"
+            className="sm:col-span-2"
+            hint={selectedCategory?.description ?? "Choose the category shown on your bill."}
+            error={error("tariffCategoryId")}
+          >
+            <Select value={values.tariffCategoryId} onValueChange={(v) => set("tariffCategoryId", v)}>
+              <SelectTrigger {...fieldA11y("tariffCategoryId", error("tariffCategoryId"), true)} className="w-full">
+                <SelectValue placeholder="Select tariff category" />
+              </SelectTrigger>
+              <SelectContent>
+                {categoriesBySector.map(([sector, categories]) => (
+                  <SelectGroup key={sector}>
+                    <SelectLabel>{SECTOR_LABELS[sector]}</SelectLabel>
+                    {categories.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormField>
+
+          <FormField id="meterType" label="Meter type" error={error("meterType")}>
+            <Select value={values.meterType} onValueChange={(v) => set("meterType", v)}>
+              <SelectTrigger {...fieldA11y("meterType", error("meterType"))} className="w-full">
+                <SelectValue placeholder="Select meter type" />
+              </SelectTrigger>
+              <SelectContent>
+                {METER_TYPES.map((t) => (
+                  <SelectItem key={t} value={t}>
+                    {METER_TYPE_LABELS[t]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormField>
+
+          <FormField
+            id="meteringMode"
+            label="Metering"
+            hint={values.meteringMode === "time_of_use" ? "Peak/off-peak calculations arrive in a future phase." : undefined}
+            error={error("meteringMode")}
+          >
+            <Select value={values.meteringMode} onValueChange={(v) => set("meteringMode", v)}>
+              <SelectTrigger {...fieldA11y("meteringMode", error("meteringMode"), values.meteringMode === "time_of_use")} className="w-full">
+                <SelectValue placeholder="Select metering" />
+              </SelectTrigger>
+              <SelectContent>
+                {METERING_MODES.map((m) => (
+                  <SelectItem key={m} value={m}>
+                    {METERING_MODE_LABELS[m]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormField>
+
+          <FormField id="sanctionedLoadKw" label="Sanctioned load (kW)" optional hint="Shown on your bill, e.g. 5." error={error("sanctionedLoadKw")}>
+            <Input
+              {...fieldA11y("sanctionedLoadKw", error("sanctionedLoadKw"), true)}
+              name="sanctionedLoadKw"
+              inputMode="decimal"
+              autoComplete="off"
+              className="numeric"
+              value={values.sanctionedLoadKw}
+              onChange={(e) => set("sanctionedLoadKw", e.target.value)}
+            />
+          </FormField>
+
+          <FormField id="meterMultiplier" label="Meter multiplier" optional hint="Usually 1. Only change it if your bill shows a multiplying factor." error={error("meterMultiplier")}>
+            <Input
+              {...fieldA11y("meterMultiplier", error("meterMultiplier"), true)}
+              name="meterMultiplier"
+              inputMode="decimal"
+              autoComplete="off"
+              className="numeric"
+              value={values.meterMultiplier}
+              onChange={(e) => set("meterMultiplier", e.target.value)}
+            />
+          </FormField>
+        </div>
+      </fieldset>
+
+      <div className="flex items-start justify-between gap-4 rounded-xl border bg-muted/40 p-4">
+        <div className="space-y-0.5">
+          <label htmlFor="status" className="text-sm font-medium">
+            Active connection
+          </label>
+          <p id="status-hint" className="text-[0.8125rem] text-muted-foreground">
+            Inactive connections are kept with their history but excluded from reminders and forecasts.
+          </p>
+        </div>
+        <Switch
+          id="status"
+          aria-describedby="status-hint"
+          checked={values.status === "active"}
+          onCheckedChange={(checked) => set("status", checked ? "active" : "inactive")}
+        />
+      </div>
+
+      <div className="flex flex-col-reverse gap-2 border-t pt-6 sm:flex-row sm:justify-end">
+        <Button asChild variant="outline">
+          <Link href={cancelHref}>Cancel</Link>
+        </Button>
+        <Button type="submit" disabled={pending || state.status === "success"}>
+          {pending ? <Loader2 className="animate-spin" /> : <Save />}
+          {pending ? "Saving…" : mode === "create" ? "Add connection" : "Save changes"}
+        </Button>
+      </div>
+    </form>
+  );
+}
