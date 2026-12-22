@@ -5,16 +5,17 @@ import { TARIFF_CATEGORIES } from "@/data/reference/tariff-categories";
 import type {
   AuthRepository,
   ConnectionRepository,
+  MeterRepository,
   ProfileRepository,
   ProviderRepository,
   Repositories,
   TariffCategoryRepository,
 } from "@/data/repositories";
 import type { AuthUser } from "@/domain/auth/types";
-import type { ConnectionRecord } from "@/domain/connections/types";
+import type { ConnectionRecord, MeterRecord, NewMeterRecord } from "@/domain/connections/types";
 import { err, ok, type Result } from "@/types/result";
 
-import type { MockDatabase } from "./mock-database";
+import { MockDatabaseError, type MockDatabase, type MockDatabaseState } from "./mock-database";
 
 /** Where the mock auth adapter keeps its session token (a cookie in the app, memory in tests). */
 export interface SessionStore {
@@ -37,14 +38,34 @@ export interface MockRepositoryDependencies {
     dummyHash: string;
   };
   now?: () => Date;
+  newId?: () => string;
+  logger?: Pick<Console, "error">;
 }
 
 const INVALID_CREDENTIALS = "The email or password you entered is incorrect.";
 const CONNECTION_NOT_FOUND = "Connection not found.";
+const SAVE_FAILED = "Your change could not be saved. Nothing was changed; please try again.";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function createMockRepositories(deps: MockRepositoryDependencies): Repositories {
   const now = () => (deps.now ? deps.now() : new Date()).toISOString();
+  const newId = deps.newId ?? randomUUID;
+  const logger = deps.logger ?? console;
   const { db } = deps;
+
+  /**
+   * Runs a write. A failed save rolls back (the mock database discards the
+   * draft) and is reported as UNAVAILABLE — never as success.
+   */
+  async function write<T>(fn: (draft: MockDatabaseState) => Result<T>): Promise<Result<T>> {
+    try {
+      return await db.transaction(fn);
+    } catch (error) {
+      if (!(error instanceof MockDatabaseError)) throw error;
+      logger.error(`[bijliwise] ${error.message}`);
+      return err("UNAVAILABLE", SAVE_FAILED);
+    }
+  }
 
   const auth: AuthRepository = {
     async signInWithPassword({ email, password }) {
@@ -71,7 +92,7 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
       return profile ? ok(profile) : err("NOT_FOUND", "Profile not found.");
     },
     async update(userId, update) {
-      return db.transaction((s) => {
+      return write((s) => {
         const profile = s.profiles.find((p) => p.id === userId);
         if (!profile) return err("NOT_FOUND", "Profile not found.");
         profile.fullName = update.fullName;
@@ -103,6 +124,21 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
       referenceNumber: ["You have already added a connection with this reference number."],
     });
 
+  function newMeter(userId: string, connectionId: string, data: NewMeterRecord, timestamp: string): MeterRecord {
+    return {
+      id: newId(),
+      connectionId,
+      userId,
+      serialNumber: data.serialNumber,
+      meteringMode: data.meteringMode,
+      multiplier: data.multiplier,
+      installedAt: data.installedAt,
+      removedAt: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+  }
+
   const connections: ConnectionRepository = {
     async listByUser(userId) {
       return db.read((s) => s.connections.filter((c) => c.userId === userId));
@@ -111,11 +147,13 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
       const record = await db.read((s) => s.connections.find((c) => c.id === id && c.userId === userId));
       return record ? ok(record) : err("NOT_FOUND", CONNECTION_NOT_FOUND);
     },
-    async create(userId, data) {
+    async create(userId, data, firstMeter) {
       const refs = checkReferences(data);
       if (!refs.ok) return refs;
-      return db.transaction((s) => {
+      if (!UUID.test(data.id)) return err("VALIDATION", "Invalid connection id.");
+      return write((s) => {
         if (!s.users.some((u) => u.id === userId)) return err("UNAUTHENTICATED", "Unknown user.");
+        if (s.connections.some((c) => c.id === data.id)) return err("CONFLICT", "Connection id already exists.");
         if (
           s.connections.some(
             (c) => c.userId === userId && c.referenceNumber.fingerprint === data.referenceNumber.fingerprint,
@@ -124,15 +162,17 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
           return duplicateReference();
         }
         const timestamp = now();
-        const record: ConnectionRecord = { ...data, id: randomUUID(), userId, createdAt: timestamp, updatedAt: timestamp };
+        const record: ConnectionRecord = { ...data, userId, createdAt: timestamp, updatedAt: timestamp };
+        // One transaction: the connection never exists without its first meter.
         s.connections.push(record);
+        s.meters.push(newMeter(userId, record.id, firstMeter, timestamp));
         return ok(record);
       });
     },
-    async update(userId, id, patch) {
+    async update(userId, id, patch, activeMeter) {
       const refs = checkReferences(patch);
       if (!refs.ok) return refs;
-      return db.transaction((s) => {
+      return write((s) => {
         const record = s.connections.find((c) => c.id === id && c.userId === userId);
         if (!record) return err("NOT_FOUND", CONNECTION_NOT_FOUND);
         if (
@@ -146,28 +186,47 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
         ) {
           return duplicateReference();
         }
+        const timestamp = now();
         // Ownership and identity columns can never be changed through a patch.
-        Object.assign(record, patch, { id: record.id, userId: record.userId, createdAt: record.createdAt, updatedAt: now() });
+        Object.assign(record, patch, { id: record.id, userId: record.userId, createdAt: record.createdAt, updatedAt: timestamp });
+
+        if (activeMeter) {
+          const meter = s.meters.find((m) => m.connectionId === id && m.removedAt === null);
+          if (meter) {
+            if (activeMeter.meteringMode !== undefined) meter.meteringMode = activeMeter.meteringMode;
+            if (activeMeter.multiplier !== undefined) meter.multiplier = activeMeter.multiplier;
+            meter.updatedAt = timestamp;
+          } else if (activeMeter.meteringMode !== undefined && activeMeter.multiplier !== undefined) {
+            s.meters.push(
+              newMeter(userId, id, { serialNumber: null, installedAt: null, meteringMode: activeMeter.meteringMode, multiplier: activeMeter.multiplier }, timestamp),
+            );
+          }
+        }
         return ok(record);
       });
     },
     async delete(userId, id) {
-      return db.transaction((s) => {
+      return write((s) => {
         const index = s.connections.findIndex((c) => c.id === id && c.userId === userId);
         if (index === -1) return err("NOT_FOUND", CONNECTION_NOT_FOUND);
         s.connections.splice(index, 1);
+        // Mirrors ON DELETE CASCADE from meters to electricity_connections.
+        s.meters = s.meters.filter((m) => m.connectionId !== id);
         return ok({ id });
       });
     },
-    async existsWithReferenceFingerprint(userId, fingerprint, excludeConnectionId) {
+  };
+
+  const meters: MeterRepository = {
+    async listByConnection(userId, connectionId) {
       return db.read((s) =>
-        s.connections.some(
-          (c) =>
-            c.userId === userId &&
-            c.id !== excludeConnectionId &&
-            c.referenceNumber.fingerprint === fingerprint,
-        ),
+        s.meters
+          .filter((m) => m.connectionId === connectionId && m.userId === userId)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
       );
+    },
+    async listActiveByUser(userId) {
+      return db.read((s) => s.meters.filter((m) => m.userId === userId && m.removedAt === null));
     },
   };
 
@@ -193,5 +252,5 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
     },
   };
 
-  return { auth, profiles, connections, providers, tariffCategories };
+  return { auth, profiles, connections, meters, providers, tariffCategories };
 }

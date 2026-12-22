@@ -18,6 +18,14 @@ create table public.profiles (
   updated_at  timestamptz not null default now()
 );
 
+-- Lock the table down immediately, in the same migration that creates it.
+-- Supabase's default privileges grant ALL on new public tables to anon and
+-- authenticated; without this, the table would be readable and writable
+-- through the API until a later migration ran. Grants and policies are added
+-- deliberately in 20261223000500_row_level_security.sql.
+alter table public.profiles enable row level security;
+revoke all on public.profiles from anon, authenticated;
+
 comment on table public.profiles is
   'Per-user profile. Owned by the matching auth.users row; protected by RLS.';
 comment on column public.profiles.locale is

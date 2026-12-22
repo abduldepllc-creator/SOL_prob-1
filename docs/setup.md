@@ -25,15 +25,44 @@ Open http://localhost:3000, choose **Sign in**, then **Continue with demo accoun
 | `demo@bijliwise.test` | `bijliwise-demo` | Primary demo household with two demo connections |
 | `neighbour@bijliwise.test` | `bijliwise-demo` | Second user, to see that data is isolated |
 
-Mock data is saved to `.data/mock-db.json` (gitignored). To start again from the demo seed:
+Mock data is saved to `.data/mock-db.json` (gitignored). To start again from the demo seed,
+stop the dev server and run:
 
 ```bash
-npm run mock:reset     # then restart npm run dev
+npm run mock:reset     # then start npm run dev again
 ```
 
+The mock database is **single-process only**: run one dev server per data file. It must never be
+used on Vercel or any other serverless host (see [database.md](database.md#mock-adapter)).
+
 > If you skip `npm run setup:env`, the app still runs in development using built-in
-> development-only keys and logs a warning. Production (`npm run build && npm start`)
-> requires real secrets.
+> development-only keys and logs a warning. Those keys are **public** (they are derived from a
+> fixed string in the source code), so they are only for local demo data. Production
+> (`npm run build && npm start`) refuses to start without real secrets.
+
+### Upgrading from the first Phase 1 build
+
+The Phase 1 corrections changed the secret format (keyrings) and the mock data format (meters,
+new ciphertext payload). Old local data is demo data only and cannot be migrated, so reset it:
+
+```bash
+# stop the dev server first
+npm run setup:env -- --force   # backs up .env.local to .env.local.backup-<timestamp>, writes new keys
+npm run mock:reset             # deletes .data/mock-db.json; fresh demo data is seeded on next start
+```
+
+Until you do this, the server refuses to start. It names the old `REFERENCE_NUMBER_ENCRYPTION_KEY`
+variable, or reports the mock file as an unsupported format, and leaves the file untouched.
+
+### Trying a production build locally
+
+```bash
+npm run build
+ALLOW_MOCK_ADAPTER_IN_PRODUCTION=true npm start
+```
+
+Production refuses the mock adapter unless `ALLOW_MOCK_ADAPTER_IN_PRODUCTION=true`. Use the
+override only on your own machine. **Never set it on a deployment.**
 
 ## 2. Checks
 
@@ -41,13 +70,15 @@ npm run mock:reset     # then restart npm run dev
 npm run lint           # ESLint
 npm run typecheck      # next typegen + tsc --noEmit
 npm test               # Vitest unit tests
-npm run db:verify      # apply migrations + seed to PostgreSQL (PGlite) and test RLS
+npm run db:verify      # apply migrations + seed to PostgreSQL (PGlite) with Supabase default privileges; test RLS
 npx playwright install chromium   # once
 npm run test:e2e       # Playwright end-to-end tests (starts its own dev server, in-memory data)
 npm run build          # production build
 ```
 
-`npm run check` runs lint, typecheck and unit tests together.
+`npm run check` runs lint, typecheck and unit tests together. GitHub Actions
+(`.github/workflows/ci.yml`) runs lint, typecheck, unit tests, `db:verify` and the build on
+every push and pull request.
 
 ## 3. Supabase database (optional in Phases 1–4)
 
@@ -96,14 +127,25 @@ See `.env.example` for the full list and descriptions. Only placeholders are com
 
 | Variable | Used by | Notes |
 |---|---|---|
-| `DATA_ADAPTER` | server | `mock` (default). `supabase` arrives in Phase 5 |
+| `DATA_ADAPTER` | server | `mock` (default). `supabase` arrives in Phase 5 and is refused until then |
+| `ALLOW_MOCK_ADAPTER_IN_PRODUCTION` | server | `true` only for a local production-build test; **never on a deployment** |
 | `MOCK_DB_PERSISTENCE` | server | `file` (default) or `memory` |
 | `MOCK_DB_PATH` | server | default `.data/mock-db.json` |
-| `SESSION_SECRET` | server | ≥ 32 characters; signs the demo session cookie |
-| `REFERENCE_NUMBER_ENCRYPTION_KEY` | server | 32 bytes, base64 (AES-256-GCM) |
-| `REFERENCE_NUMBER_HASH_KEY` | server | 32 bytes, base64 (HMAC fingerprint) |
+| `SESSION_SECRET` | server | ≥ 32 random characters; signs the demo session cookie |
+| `REFERENCE_NUMBER_ENCRYPTION_KEYS` | server | keyring `kid:base64,...`; 32-byte keys (AES-256-GCM) |
+| `REFERENCE_NUMBER_ENCRYPTION_ACTIVE_KEY_ID` | server | key id for new values (optional with one key) |
+| `REFERENCE_NUMBER_HASH_KEYS` | server | keyring `kid:base64,...`; 32-byte keys (HMAC fingerprint) |
+| `REFERENCE_NUMBER_HASH_ACTIVE_KEY_ID` | server | key id for new fingerprints (optional with one key) |
 | `NEXT_PUBLIC_SUPABASE_URL` / `_ANON_KEY` | Phase 5 | public by design |
 | `SUPABASE_SERVICE_ROLE_KEY` | Phase 5, server-only | never exposed to the browser |
 
-Changing `REFERENCE_NUMBER_*` keys makes previously stored mock reference numbers
-undecryptable, and duplicate detection stops recognizing them. Run `npm run mock:reset` after rotating keys in development.
+All settings are validated when the server starts (`src/instrumentation.ts`). In production, an
+invalid configuration stops the process before it serves any request. See
+[security.md](security.md) for the exact rules and for key rotation.
+
+**Every environment needs its own secrets.** Never copy development keys, your `.env.local`, or
+the built-in fallback keys to CI, preview or production. Generate new ones there.
+
+Replacing (rather than rotating) the `REFERENCE_NUMBER_*` keys makes previously stored mock
+reference numbers undecryptable, and duplicate detection stops recognizing them. Run
+`npm run mock:reset` afterwards in development.

@@ -11,69 +11,123 @@ import type { ProtectedReferenceNumber } from "@/domain/connections/types";
 /**
  * Application-layer protection for consumer reference numbers.
  *
- * - Encryption: AES-256-GCM with a random 96-bit IV per value. The payload is
- *   versioned ("v1.") so keys/algorithms can be rotated later.
- * - Fingerprint: HMAC-SHA256 of the normalized value, used to detect
- *   duplicates without storing or comparing plaintext.
+ * Ciphertext payload: "v1.<kid>.<iv>.<tag>.<ciphertext>" (base64url parts)
+ *   - v1     payload format / algorithm: AES-256-GCM, 96-bit random IV,
+ *            128-bit authentication tag (enforced on decrypt)
+ *   - kid    id of the encryption key in the keyring, so keys can be rotated
+ *            without losing access to older values
+ *   - AAD    "bijliwise:reference-number:v1:<userId>:<connectionId>", so a
+ *            ciphertext copied to another row or user fails to decrypt
  *
- * The database only ever sees ciphertext, fingerprint and last four digits,
- * so neither a leaked mock file nor a database dump reveals the number.
+ * Fingerprint: HMAC-SHA256 (base64url, 43 chars) of the normalized value with
+ * the active hash key; the key id is stored alongside it as
+ * fingerprintKeyVersion. Used to detect duplicates without plaintext.
+ *
+ * The database only ever sees ciphertext, fingerprint, key version and the
+ * last four characters. See docs/security.md for the rotation procedure.
  */
-export interface ReferenceNumberProtector {
-  protect(rawReferenceNumber: string): ProtectedReferenceNumber;
-  fingerprint(rawReferenceNumber: string): string;
-  reveal(ciphertext: string): string;
+
+export interface Keyring {
+  /** Key id used for new values. Must be present in `keys`. */
+  activeKeyId: string;
+  /** Every key that may still be needed to read existing values, by id. */
+  keys: ReadonlyMap<string, Buffer>;
 }
 
-const VERSION = "v1";
+export interface ReferenceNumberContext {
+  userId: string;
+  connectionId: string;
+}
 
-export function createReferenceNumberProtector(keys: {
-  encryptionKey: Buffer;
-  hashKey: Buffer;
+export interface ReferenceNumberProtector {
+  protect(rawReferenceNumber: string, context: ReferenceNumberContext): ProtectedReferenceNumber;
+  reveal(ciphertext: string, context: ReferenceNumberContext): string;
+}
+
+export const PAYLOAD_VERSION = "v1";
+export const KEY_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+const KEY_BYTES = 32;
+
+function decodeBase64Url(value: string, expectedBytes?: number): Buffer {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Malformed reference number payload.");
+  const bytes = Buffer.from(value, "base64url");
+  // Reject non-canonical encodings (trailing bits) and wrong lengths.
+  if (bytes.toString("base64url") !== value) throw new Error("Malformed reference number payload.");
+  if (expectedBytes !== undefined && bytes.length !== expectedBytes) {
+    throw new Error("Malformed reference number payload.");
+  }
+  return bytes;
+}
+
+function associatedData({ userId, connectionId }: ReferenceNumberContext): Buffer {
+  if (!userId || !connectionId) throw new Error("Reference number context is required.");
+  return Buffer.from(`bijliwise:reference-number:${PAYLOAD_VERSION}:${userId}:${connectionId}`, "utf8");
+}
+
+function checkKeyring(name: string, ring: Keyring): void {
+  if (ring.keys.size === 0) throw new Error(`${name} keyring is empty.`);
+  if (!ring.keys.has(ring.activeKeyId)) throw new Error(`${name} keyring has no key "${ring.activeKeyId}".`);
+  for (const [kid, key] of ring.keys) {
+    if (!KEY_ID_PATTERN.test(kid)) throw new Error(`${name} key id "${kid}" is invalid.`);
+    if (key.length !== KEY_BYTES) throw new Error(`${name} key "${kid}" must be ${KEY_BYTES} bytes.`);
+  }
+}
+
+export function createReferenceNumberProtector(keyrings: {
+  encryption: Keyring;
+  hashing: Keyring;
 }): ReferenceNumberProtector {
-  if (keys.encryptionKey.length !== 32 || keys.hashKey.length !== 32) {
-    throw new Error("Reference number keys must be 32 bytes.");
+  checkKeyring("Encryption", keyrings.encryption);
+  checkKeyring("Hash", keyrings.hashing);
+  for (const encryptionKey of keyrings.encryption.keys.values()) {
+    for (const hashKey of keyrings.hashing.keys.values()) {
+      if (encryptionKey.equals(hashKey)) {
+        throw new Error("Encryption and hash keys must be different.");
+      }
+    }
   }
 
-  function fingerprint(raw: string): string {
-    return createHmac("sha256", keys.hashKey)
-      .update(normalizeReferenceNumber(raw))
-      .digest("base64url");
-  }
-
-  function encrypt(normalized: string): string {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", keys.encryptionKey, iv);
-    const ciphertext = Buffer.concat([cipher.update(normalized, "utf8"), cipher.final()]);
-    const tag = cipher.getAuthTag();
-    return [VERSION, iv.toString("base64url"), tag.toString("base64url"), ciphertext.toString("base64url")].join(".");
-  }
+  const activeEncryptionKey = keyrings.encryption.keys.get(keyrings.encryption.activeKeyId)!;
+  const activeHashKey = keyrings.hashing.keys.get(keyrings.hashing.activeKeyId)!;
 
   return {
-    fingerprint,
-    protect(raw) {
+    protect(raw, context) {
       const normalized = normalizeReferenceNumber(raw);
+      const iv = randomBytes(IV_BYTES);
+      const cipher = createCipheriv("aes-256-gcm", activeEncryptionKey, iv, { authTagLength: TAG_BYTES });
+      cipher.setAAD(associatedData(context));
+      const ciphertext = Buffer.concat([cipher.update(normalized, "utf8"), cipher.final()]);
+      const tag = cipher.getAuthTag();
       return {
-        ciphertext: encrypt(normalized),
-        fingerprint: fingerprint(normalized),
+        ciphertext: [
+          PAYLOAD_VERSION,
+          keyrings.encryption.activeKeyId,
+          iv.toString("base64url"),
+          tag.toString("base64url"),
+          ciphertext.toString("base64url"),
+        ].join("."),
+        fingerprint: createHmac("sha256", activeHashKey).update(normalized).digest("base64url"),
+        fingerprintKeyVersion: keyrings.hashing.activeKeyId,
         last4: referenceNumberLast4(normalized),
       };
     },
-    reveal(payload) {
-      const [version, iv, tag, ciphertext] = payload.split(".");
-      if (version !== VERSION || !iv || !tag || !ciphertext) {
+
+    reveal(payload, context) {
+      const parts = payload.split(".");
+      if (parts.length !== 5 || parts[0] !== PAYLOAD_VERSION) {
         throw new Error("Unsupported reference number payload.");
       }
-      const decipher = createDecipheriv(
-        "aes-256-gcm",
-        keys.encryptionKey,
-        Buffer.from(iv, "base64url"),
-      );
-      decipher.setAuthTag(Buffer.from(tag, "base64url"));
-      return Buffer.concat([
-        decipher.update(Buffer.from(ciphertext, "base64url")),
-        decipher.final(),
-      ]).toString("utf8");
+      const [, kid, iv, tag, ciphertext] = parts;
+      const key = keyrings.encryption.keys.get(kid);
+      if (!key) throw new Error("Unknown reference number key id.");
+      const decipher = createDecipheriv("aes-256-gcm", key, decodeBase64Url(iv, IV_BYTES), {
+        authTagLength: TAG_BYTES,
+      });
+      decipher.setAAD(associatedData(context));
+      decipher.setAuthTag(decodeBase64Url(tag, TAG_BYTES));
+      return Buffer.concat([decipher.update(decodeBase64Url(ciphertext)), decipher.final()]).toString("utf8");
     },
   };
 }

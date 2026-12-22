@@ -1,22 +1,28 @@
+import { randomUUID } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
 import { DEMO_ACCOUNTS } from "@/data/mock/demo-accounts";
-import type { NewConnectionRecord } from "@/domain/connections/types";
+import { MockDatabaseError, type MockDatabase } from "@/data/mock/mock-database";
+import { createMockRepositories } from "@/data/mock/mock-repositories";
+import type { NewConnectionRecord, NewMeterRecord } from "@/domain/connections/types";
 
-import { createTestContext } from "../../support/test-repositories";
+import { createTestContext, createTestProtector } from "../../support/test-repositories";
 
 const [demo, neighbour] = DEMO_ACCOUNTS;
+type Protector = ReturnType<typeof createTestProtector>;
 
-function newConnection(fingerprintSeed: string, protect: (raw: string) => NewConnectionRecord["referenceNumber"]): NewConnectionRecord {
+const FIRST_METER: NewMeterRecord = { meteringMode: "standard", multiplier: "1.0000", serialNumber: null, installedAt: null };
+
+function newConnection(userId: string, reference: string, protector: Protector, id: string = randomUUID()): NewConnectionRecord {
   return {
+    id,
     providerId: "b1000000-0000-4000-8000-000000000001",
     tariffCategoryId: "c1000000-0000-4000-8000-000000000001",
     nickname: "Test connection",
-    referenceNumber: protect(fingerprintSeed),
+    referenceNumber: protector.protect(reference, { userId, connectionId: id }),
     meterType: "single_phase",
-    meteringMode: "standard",
     sanctionedLoadKw: null,
-    meterMultiplier: "1.0000",
     status: "active",
   };
 }
@@ -87,17 +93,16 @@ describe("mock connection repository — ownership", () => {
 
   it("supports full CRUD and enforces per-user reference uniqueness", async () => {
     const { repos, protector } = createTestContext();
-    const protect = (raw: string) => protector.protect(raw);
 
-    const created = await repos.connections.create(demo.id, newConnection("1111 2222 3333", protect));
+    const created = await repos.connections.create(demo.id, newConnection(demo.id, "1111 2222 3333", protector), FIRST_METER);
     expect(created.ok).toBe(true);
     if (!created.ok) return;
 
-    const duplicate = await repos.connections.create(demo.id, newConnection("1111-2222-3333", protect));
+    const duplicate = await repos.connections.create(demo.id, newConnection(demo.id, "1111-2222-3333", protector), FIRST_METER);
     expect(!duplicate.ok && duplicate.error.code).toBe("CONFLICT");
 
     // A different user may track the same connection (e.g. family members).
-    const otherUser = await repos.connections.create(neighbour.id, newConnection("1111 2222 3333", protect));
+    const otherUser = await repos.connections.create(neighbour.id, newConnection(neighbour.id, "1111 2222 3333", protector), FIRST_METER);
     expect(otherUser.ok).toBe(true);
 
     const updated = await repos.connections.update(demo.id, created.value.id, { status: "inactive" });
@@ -109,8 +114,8 @@ describe("mock connection repository — ownership", () => {
 
   it("rejects unknown provider references like a foreign key would", async () => {
     const { repos, protector } = createTestContext();
-    const data = { ...newConnection("9999 8888 7777", (r) => protector.protect(r)), providerId: "b1000000-0000-4000-8000-000000000999" };
-    const result = await repos.connections.create(demo.id, data);
+    const data = { ...newConnection(demo.id, "9999 8888 7777", protector), providerId: "b1000000-0000-4000-8000-000000000999" };
+    const result = await repos.connections.create(demo.id, data, FIRST_METER);
     expect(!result.ok && result.error.code).toBe("VALIDATION");
   });
 
@@ -119,6 +124,108 @@ describe("mock connection repository — ownership", () => {
     const raw = JSON.stringify(await db.read((s) => s.connections));
     expect(raw).not.toMatch(/DEMO ?0000 ?0000 ?1001/);
     expect(raw).not.toContain("DEMO000000001001");
+  });
+});
+
+describe("mock meters (audit I7)", () => {
+  it("creates the first meter in the same write as the connection", async () => {
+    const { repos, protector, db } = createTestContext();
+    const created = await repos.connections.create(demo.id, newConnection(demo.id, "1212 3434 5656", protector), {
+      ...FIRST_METER,
+      meteringMode: "time_of_use",
+      multiplier: "2.5000",
+    });
+    if (!created.ok) throw new Error("create failed");
+    const meters = await repos.meters.listByConnection(demo.id, created.value.id);
+    expect(meters).toHaveLength(1);
+    expect(meters[0]).toMatchObject({ userId: demo.id, meteringMode: "time_of_use", multiplier: "2.5000", removedAt: null });
+
+    // A rejected create (duplicate) leaves no orphan meter behind.
+    const before = await db.read((s) => s.meters.length);
+    const duplicate = await repos.connections.create(demo.id, newConnection(demo.id, "1212-3434-5656", protector), FIRST_METER);
+    expect(duplicate.ok).toBe(false);
+    expect(await db.read((s) => s.meters.length)).toBe(before);
+  });
+
+  it("seeds exactly one active meter per demo connection", async () => {
+    const { db } = createTestContext();
+    const state = await db.read((s) => s);
+    for (const c of state.connections) {
+      expect(state.meters.filter((m) => m.connectionId === c.id && m.removedAt === null)).toHaveLength(1);
+    }
+  });
+
+  it("corrects the active meter in place on update", async () => {
+    const { repos } = createTestContext();
+    const [home] = await repos.connections.listByUser(demo.id);
+    const result = await repos.connections.update(demo.id, home.id, { nickname: "Home" }, { meteringMode: "time_of_use", multiplier: "3.0000" });
+    expect(result.ok).toBe(true);
+    const meters = await repos.meters.listByConnection(demo.id, home.id);
+    expect(meters).toHaveLength(1);
+    expect(meters[0]).toMatchObject({ meteringMode: "time_of_use", multiplier: "3.0000" });
+  });
+
+  it("never returns another user's meters", async () => {
+    const { repos } = createTestContext();
+    const [theirs] = await repos.connections.listByUser(neighbour.id);
+    expect(await repos.meters.listByConnection(demo.id, theirs.id)).toEqual([]);
+    expect((await repos.meters.listActiveByUser(demo.id)).every((m) => m.userId === demo.id)).toBe(true);
+  });
+
+  it("deletes a connection's meters with it", async () => {
+    const { repos, db } = createTestContext();
+    const [home] = await repos.connections.listByUser(demo.id);
+    await repos.connections.delete(demo.id, home.id);
+    expect(await db.read((s) => s.meters.filter((m) => m.connectionId === home.id).length)).toBe(0);
+  });
+
+  it("rejects ids chosen by the caller that are malformed or already used", async () => {
+    const { repos, protector } = createTestContext();
+    const [home] = await repos.connections.listByUser(demo.id);
+    const reused = await repos.connections.create(demo.id, newConnection(demo.id, "5555 6666 7777", protector, home.id), FIRST_METER);
+    expect(!reused.ok && reused.error.code).toBe("CONFLICT");
+    const malformed = await repos.connections.create(demo.id, newConnection(demo.id, "5555 6666 7778", protector, "x"), FIRST_METER);
+    expect(!malformed.ok && malformed.error.code).toBe("VALIDATION");
+  });
+});
+
+describe("mock repository writes when saving fails (audit I5)", () => {
+  it("returns UNAVAILABLE instead of success", async () => {
+    const { db: realDb, repos: realRepos } = createTestContext();
+    const [home] = await realRepos.connections.listByUser(demo.id);
+    const failingDb: MockDatabase = {
+      mode: "file",
+      read: (fn) => realDb.read(fn),
+      transaction: () => Promise.reject(new MockDatabaseError("disk full")),
+    };
+    const errors: string[] = [];
+    const repos = createMockRepositories({
+      db: failingDb,
+      sessionStore: { get: async () => undefined, set: async () => undefined, clear: async () => undefined },
+      session: { create: () => "", verify: () => null, ttlSeconds: 1 },
+      passwords: { verify: () => false, dummyHash: "" },
+      logger: { error: (m: string) => errors.push(m) },
+    });
+    const result = await repos.connections.update(demo.id, home.id, { nickname: "Not saved" });
+    expect(!result.ok && result.error.code).toBe("UNAVAILABLE");
+    expect(errors.join()).toMatch(/disk full/);
+    const stored = await realRepos.connections.getById(demo.id, home.id);
+    expect(stored.ok && stored.value.nickname).toBe("Home (Demo)");
+  });
+});
+
+describe("repository surface", () => {
+  it("no longer exposes the unused fingerprint lookup (audit M4)", () => {
+    const { repos } = createTestContext();
+    expect("existsWithReferenceFingerprint" in repos.connections).toBe(false);
+  });
+
+  it("stores ciphertext that only decrypts for its own user and connection", async () => {
+    const { repos, protector } = createTestContext();
+    const [home] = await repos.connections.listByUser(demo.id);
+    expect(protector.reveal(home.referenceNumber.ciphertext, { userId: demo.id, connectionId: home.id })).toBe("DEMO000000001001");
+    expect(() => protector.reveal(home.referenceNumber.ciphertext, { userId: neighbour.id, connectionId: home.id })).toThrow();
+    expect(home.referenceNumber.fingerprintKeyVersion).toBe("h1");
   });
 });
 

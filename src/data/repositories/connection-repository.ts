@@ -1,7 +1,9 @@
 import type {
+  ActiveMeterPatch,
   ConnectionRecord,
   ConnectionRecordPatch,
   NewConnectionRecord,
+  NewMeterRecord,
 } from "@/domain/connections/types";
 import type { Result } from "@/types/result";
 
@@ -10,17 +12,25 @@ import type { Result } from "@/types/result";
  * user's id and only ever touches that user's rows. A record owned by someone
  * else is reported as NOT_FOUND (never FORBIDDEN) so existence is not leaked.
  * This mirrors the row level security policies in the database.
+ *
+ * Writes that span a connection and its meter are atomic: either both
+ * changes are stored or neither is.
  */
 export interface ConnectionRepository {
   listByUser(userId: string): Promise<ConnectionRecord[]>;
   getById(userId: string, id: string): Promise<Result<ConnectionRecord>>;
-  create(userId: string, data: NewConnectionRecord): Promise<Result<ConnectionRecord>>;
-  update(userId: string, id: string, patch: ConnectionRecordPatch): Promise<Result<ConnectionRecord>>;
-  delete(userId: string, id: string): Promise<Result<{ id: string }>>;
-  /** True if the user already has a connection with this reference fingerprint. */
-  existsWithReferenceFingerprint(
+  /** Creates the connection together with its first (active) meter. */
+  create(userId: string, data: NewConnectionRecord, firstMeter: NewMeterRecord): Promise<Result<ConnectionRecord>>;
+  /**
+   * Updates the connection and, when `activeMeter` is given, corrects the
+   * active meter in place (or creates one if the connection has none).
+   */
+  update(
     userId: string,
-    fingerprint: string,
-    excludeConnectionId?: string,
-  ): Promise<boolean>;
+    id: string,
+    patch: ConnectionRecordPatch,
+    activeMeter?: ActiveMeterPatch,
+  ): Promise<Result<ConnectionRecord>>;
+  /** Deletes the connection and all of its meters. */
+  delete(userId: string, id: string): Promise<Result<{ id: string }>>;
 }

@@ -7,10 +7,14 @@ import { createSessionToken, verifySessionToken } from "@/lib/security/session-t
 
 export const TEST_SECRET = "test-session-secret-with-at-least-32-chars";
 
+/** Fixed, test-only keys (32 distinct bytes each). Never used outside unit tests. */
+export const TEST_ENCRYPTION_KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 7 + 3) % 256));
+export const TEST_HASH_KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 11 + 5) % 256));
+
 export function createTestProtector() {
   return createReferenceNumberProtector({
-    encryptionKey: Buffer.alloc(32, 7),
-    hashKey: Buffer.alloc(32, 9),
+    encryption: { activeKeyId: "t1", keys: new Map([["t1", TEST_ENCRYPTION_KEY]]) },
+    hashing: { activeKeyId: "h1", keys: new Map([["h1", TEST_HASH_KEY]]) },
   });
 }
 
@@ -40,7 +44,7 @@ export function createTestContext() {
     seed: () =>
       createDemoSeed({
         hashPassword,
-        protectReferenceNumber: (raw) => protector.protect(raw),
+        protectReferenceNumber: (raw, context) => protector.protect(raw, context),
         now: () => new Date("2026-12-01T00:00:00.000Z"),
       }),
   });
@@ -53,6 +57,7 @@ export function createTestContext() {
       ttlSeconds: 3600,
     },
     passwords: { verify: verifyPassword, dummyHash: hashPassword("dummy") },
+    logger: { error: () => undefined },
   });
   return { db, repos, protector, sessionStore };
 }

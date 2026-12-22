@@ -13,28 +13,39 @@ All schema changes live in `supabase/migrations/` and are applied in filename or
 | `20261223000100_extensions_and_utilities.sql` | `pgcrypto`, `btree_gist`, and the `set_updated_at()` trigger function |
 | `20261223000200_profiles.sql` | `profiles` (1:1 with `auth.users`, cascade delete), signup trigger `handle_new_user()` |
 | `20261223000300_reference_data.sql` | `providers`, `tariff_sector` enum, `tariff_categories` (labels only, **no rates**) |
-| `20261223000400_electricity_connections.sql` | `meter_type`, `metering_mode` and `connection_status` enums; `electricity_connections`; owner-change guard |
-| `20261223000500_row_level_security.sql` | Privileges and RLS policies for every table |
+| `20261223000400_electricity_connections.sql` | `meter_type` and `connection_status` enums; `electricity_connections`; owner-change guard |
+| `20261223000500_row_level_security.sql` | Minimal privileges and RLS policies for the tables above |
+| `20261223000600_meters.sql` | `metering_mode` enum; `meters` with its own RLS, grants and policies; one-active-meter index; "connection needs a meter" check |
 
 Rules:
 
 - Name files `YYYYMMDDHHMMSS_snake_case.sql`. Timestamps must be unique and increasing. A unit test enforces this.
-- **Never edit a migration once it has been applied.** Make every change in a new migration.
-- Every `create table` must have a matching `enable row level security`. A unit test enforces this as well.
+- **The migrations above are frozen.** They were edited once, with approval, before they were
+  ever applied to a Supabase project (Phase 1 corrections). From then on, every schema change
+  goes in a **new** migration file. A unit test stores a hash of each frozen file and fails if
+  one changes.
+- **Lock every table down in the migration that creates it**: directly after `create table`,
+  run `alter table … enable row level security;` and `revoke all on … from anon, authenticated;`.
+  Supabase grants ALL on new `public` tables to `anon` and `authenticated` by default. Without
+  the lock-down, a table would be reachable through the API until a later migration ran, for
+  example if that migration failed or was applied separately. Grant privileges and add policies
+  afterwards. A unit test checks the source, and `npm run db:verify` checks the result after
+  every migration.
 
-## Entity relationships (Phase 1)
+## Entity relationships
 
 ```
-auth.users 1──1 profiles 1──* electricity_connections *──1 providers
-                                         └──────────────*──1 tariff_categories
+auth.users 1──1 profiles 1──* electricity_connections 1──* meters (at most one active)
+                                     │  *──1 providers
+                                     └─ *──1 tariff_categories
 ```
 
 ### `profiles`
 | Column | Type | Notes |
 |---|---|---|
 | id | uuid PK | → `auth.users.id`, `on delete cascade` |
-| full_name | text | ≤ 80 characters |
-| phone | text null | format check |
+| full_name | text | ≤ 80 characters; client-updatable |
+| phone | text null | format check; client-updatable |
 | locale | text | `en` \| `ur` (Urdu reserved for later) |
 | timezone | text | default `Asia/Karachi` |
 | created_at / updated_at | timestamptz | `updated_at` set by trigger |
@@ -43,45 +54,86 @@ auth.users 1──1 profiles 1──* electricity_connections *──1 providers
 These hold a code, name, active flag and sort order, plus a region or a `tariff_sector`. They are
 readable by everyone and writable only through migrations or seeds. **They contain no tariff rates.**
 
+A tariff category is the **billing class** only (residential, commercial and so on). It never
+says how a meter records consumption. Time-of-use belongs to the meter (`meters.metering_mode`),
+so there is no "Time of Use" category. ID `c1000000-…-000000000005` (formerly `RESIDENTIAL_TOU`)
+is retired and must not be reused.
+
 ### `electricity_connections`
+The supply point on the bill.
+
 | Column | Type | Notes |
 |---|---|---|
-| id | uuid PK | |
+| id | uuid PK | chosen by the server before insert (the ciphertext is bound to it) |
 | user_id | uuid | → `profiles.id`, cascade; cannot be changed after insert (trigger) |
 | provider_id | uuid | → `providers.id`, restrict |
 | tariff_category_id | uuid | → `tariff_categories.id`, restrict |
 | nickname | text | 1–60 characters (trimmed) |
-| reference_number_ciphertext | text | AES-256-GCM, versioned payload `v1.…` |
-| reference_number_fingerprint | text | HMAC-SHA256, unique per user |
+| reference_number_ciphertext | text | `v1.<kid>.<iv>.<tag>.<ct>`, AES-256-GCM, bound to `user_id` + `id`; strict format CHECK |
+| reference_number_fingerprint | text | HMAC-SHA256, base64url, exactly 43 characters; unique per user |
+| reference_number_fingerprint_key_version | text | id of the HMAC key that produced the fingerprint |
 | reference_number_last4 | text | masked display |
-| meter_type | enum | `single_phase`, `three_phase` |
-| metering_mode | enum | `standard`, `time_of_use` (`net_metering` to be added later) |
+| meter_type | enum | supply phase: `single_phase`, `three_phase` |
 | sanctioned_load_kw | numeric(8,2) null | > 0 |
-| meter_multiplier | numeric(10,4) | default 1, > 0 |
 | status | enum | `active`, `inactive` |
 | created_at / updated_at | timestamptz | |
 
 Indexes: `(user_id, status, created_at)`, `provider_id`, `tariff_category_id`. Unique
 constraints: `(user_id, reference_number_fingerprint)` and `(id, user_id)`. The second lets
-future child tables (bills, meter readings and so on) use a composite FK
-`(connection_id, user_id)`, so a child row can never point at another user's connection.
+child tables use a composite FK `(connection_id, user_id)`, so a child row can never point at
+another user's connection. `meters` already does this.
 
-## Row Level Security
+The ciphertext CHECK allows only the current payload: version `v1`, a key id, a 16-character IV
+(12 bytes), a 22-character tag (16 bytes) and 8–32 characters of ciphertext (a normalized
+reference number is 6–24 characters). Plaintext, the old 4-part payload and truncated tags are
+rejected. A new payload version needs a new migration that relaxes this check. See
+[security.md](security.md).
+
+### `meters`
+The physical device that records a connection's consumption. A connection has many meters over
+time but **at most one active meter** (`removed_at is null`).
+
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid PK | |
+| connection_id | uuid | with `user_id`: composite FK → `electricity_connections (id, user_id)`, cascade |
+| user_id | uuid | denormalized owner for RLS; the FK guarantees it equals the connection's owner |
+| serial_number | text null | optional, format check |
+| metering_mode | enum | `standard`, `time_of_use`; **the only source of truth for time-of-use** (`net_metering` later) |
+| multiplier | numeric(10,4) | default 1, > 0 |
+| installed_at | date null | null when unknown (for example, the meter in place when the connection was added) |
+| removed_at | date null | null = active; must be ≥ `installed_at` |
+| created_at / updated_at | timestamptz | `updated_at` set by trigger |
+
+- Partial unique index `meters_one_active_per_connection (connection_id) where removed_at is null`.
+- A trigger forbids moving a meter to another connection or owner.
+- A deferred constraint trigger (`electricity_connections_require_active_meter`) rejects, at
+  commit, any new connection that has no active meter. A connection and its first meter must be
+  inserted in the same transaction. In Phase 5 that means one RPC or server-side transaction.
+- Replacing a meter means setting `removed_at` on the old meter and inserting the new one.
+  Meters are never deleted on their own; they go with their connection.
+- Each metering mode maps to registers (`standard → total`, `time_of_use → peak + off_peak`).
+  Meter readings (a later phase) will reference `(meter_id, connection_id)` (unique key
+  `meters_id_connection_unique`) and store one value per register.
+
+## Row Level Security and privileges
 
 | Table | anon | authenticated |
 |---|---|---|
 | providers, tariff_categories | SELECT | SELECT |
-| profiles | — | SELECT / UPDATE own row (`id = auth.uid()`) |
+| profiles | — | SELECT own row; UPDATE own row, columns `full_name`, `phone` only |
 | electricity_connections | — | SELECT / INSERT / UPDATE / DELETE own rows (`user_id = auth.uid()`) |
+| meters | — | SELECT own; INSERT own (columns listed in 0600, not `id`/timestamps); UPDATE `serial_number`, `metering_mode`, `multiplier`, `installed_at`, `removed_at`; no DELETE |
 
 - Policies use `(select auth.uid())`, so the function is evaluated once per statement.
-- Table privileges are revoked first and then granted minimally.
 - `service_role` (server-only) bypasses RLS and is reserved for admin tasks such as account deletion.
-- Deleting an `auth.users` row cascades to the profile and all connections.
+- Deleting an `auth.users` row cascades to the profile, all connections and all meters.
+- Clients can still write connection rows directly. Moving those writes behind the server or an
+  RPC is scheduled for Phase 5 (see [known-issues.md](known-issues.md)).
 
 ## Seed data
 
-`supabase/seed.sql` loads **reference data only**: the 10 providers and the tariff categories.
+`supabase/seed.sql` loads **reference data only**: the 10 providers and the 9 tariff categories.
 It is idempotent (`on conflict … do update`). It contains no users, no demo data and no
 tariff rates. Rates will only be added in a later phase with a cited, verified source.
 
@@ -91,18 +143,29 @@ tariff rates. Rates will only be added in a later phase with a cited, verified s
 npm run db:verify
 ```
 
-This runs every migration and the seed (twice) on a real PostgreSQL engine (PGlite/WASM),
-with a minimal stand-in for Supabase's `auth` schema and roles. It then checks:
+This runs on a real PostgreSQL engine (PGlite/WASM), with a stand-in for Supabase's `auth`
+schema and roles. **It also sets up Supabase's default privileges**: every new table and
+function in `public` is granted to `anon`, `authenticated` and `service_role`. It then:
 
-- the signup trigger;
-- RLS isolation between two users;
-- that cross-user insert, update and delete are blocked;
-- that ownership cannot be transferred;
-- the uniqueness and check constraints;
-- that anonymous users can only read reference data;
-- the cascade delete.
+1. Self-tests that setup by showing that a freshly created table really is exposed.
+2. Applies the migrations **one at a time**. After each one it fails if any table has RLS
+   disabled, if `anon`/`authenticated`/`PUBLIC` hold any privilege that is not on the
+   allow-list, or if a `SECURITY DEFINER` function is executable by clients.
+3. Checks that the final privileges match the allow-list exactly.
+4. Applies the seed twice and checks that no tariff category duplicates time-of-use.
+5. Exercises:
+   - the signup trigger;
+   - RLS isolation between two users;
+   - blocked cross-user writes and ownership transfer;
+   - the ciphertext and fingerprint format checks;
+   - the meter rules: atomic creation, one active meter, replacement history, cross-user
+     attachment, no direct delete, no forged timestamps;
+   - profile column grants;
+   - anonymous access;
+   - the cascade delete.
 
-It complements, but does not replace, `supabase db reset` on the real local stack.
+It complements, but does not replace, `supabase db reset` on the real local stack. For what
+only a real Supabase project can confirm, see [known-issues.md](known-issues.md).
 
 ## Applying to Supabase
 
@@ -114,24 +177,43 @@ See [setup.md](setup.md#3-supabase-database-optional-in-phases-14).
 
 | Database behaviour | Mock equivalent |
 |---|---|
-| RLS `user_id = auth.uid()` | Every repository method filters by `userId`. Other users' rows return `NOT_FOUND`. |
+| RLS `user_id = auth.uid()` | Every repository method filters by `userId`. Other users' rows return `NOT_FOUND`; other users' meters are never returned. |
 | FK to providers / categories | Unknown ids are rejected with `VALIDATION`. |
 | `unique (user_id, fingerprint)` | `CONFLICT` with a field error on `referenceNumber`. |
-| Owner-change trigger | Patches can never change `id`, `userId` or `createdAt`. |
+| Owner-change triggers | Patches can never change `id`, `userId` or `createdAt`. |
+| Connection + first meter in one transaction | `connections.create` writes both in one mock transaction. |
+| One active meter | Edits correct the active meter in place; no second active meter is created. |
+| Meter cascade | Deleting a connection deletes its meters. |
 | `updated_at` trigger | Set on every update. |
-| Transactions | A callback runs on a deep copy and is committed only if it succeeds. |
+| Transactions | A callback runs on a deep copy and is committed only after it has been written to disk. |
 
-Storage: `MOCK_DB_PATH` (default `.data/mock-db.json`, gitignored). If the file cannot be
-written, the adapter logs a warning and continues in memory. `MOCK_DB_PERSISTENCE=memory`
-forces in-memory mode, which the E2E tests use. `npm run mock:reset` deletes the file so the demo
-seed is regenerated on the next start.
+Storage and failure behaviour:
+
+- **Single process only.** State is cached in the server process and there is no
+  cross-process lock. If the file changes underneath a running server, the next write fails
+  with an error instead of overwriting the other change.
+- **Never use the mock adapter on Vercel or any serverless host.** Those file systems are
+  read-only or per-instance, every instance has its own memory, and data disappears on cold
+  start. Production refuses the mock adapter (see [security.md](security.md)).
+- `MOCK_DB_PERSISTENCE` is chosen once at startup:
+  - `file` (default) writes `MOCK_DB_PATH` (default `.data/mock-db.json`, gitignored) through a
+    temp file, `fsync` and an atomic rename. On Windows, a rename refused with EPERM/EBUSY/EACCES
+    is retried briefly and then fails clearly. There is no non-atomic fallback.
+  - `memory` (used by the E2E tests) writes nothing and logs a warning at startup.
+- A failed write rejects, rolls back, and reaches the user as an `UNAVAILABLE` error. It is never
+  reported as success, and the database never silently switches to memory.
+- A corrupt, unreadable or outdated file (for example after a mock schema change) is **never
+  overwritten or re-seeded**. Startup fails with instructions. `npm run mock:reset` (with the dev
+  server stopped) deletes the file and any leftover temp files, so fresh demo data is seeded on
+  the next start.
 
 ## Planned tables (later phases)
 
 These will each arrive as new migrations, with `user_id` and composite FKs to
-`electricity_connections (id, user_id)` where they are user-owned:
+`electricity_connections (id, user_id)` (or `meters (id, connection_id)`) where they are
+user-owned:
 
-bills, bill_line_items, meter_readings (one value per register), tariff_versions
+bills, bill_line_items, meter_readings (one value per register per meter), tariff_versions
 (effective-date ranges protected by a `btree_gist` exclusion constraint), tariff_slabs,
 tariff_charges, budgets, usage_forecasts (record `tariff_version_id`), alerts, appliances,
 documents and ocr_extractions (private Storage bucket, short-lived signed URLs).

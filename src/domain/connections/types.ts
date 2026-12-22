@@ -1,19 +1,26 @@
 /**
- * Electricity connection domain model.
+ * Electricity connection and meter domain model.
  *
- * Metering is modelled as two independent attributes so later phases can add
- * time-of-use and solar/net-metering behaviour without reshaping connections:
- *   - meterType:     electrical supply (single- or three-phase)
- *   - meteringMode:  how consumption is registered and billed
- * Each metering mode maps to the set of meter *registers* a reading will need
- * (Phase 2 stores one reading value per register).
+ * A *connection* is the supply point on the bill (provider, tariff category,
+ * reference number, phase, sanctioned load). A *meter* is the physical device
+ * that records consumption for that connection. A connection has many meters
+ * over time (replacements) but at most one active meter (removedAt === null).
+ *
+ * Responsibilities are deliberately not duplicated:
+ *   - connection.meterType     electrical supply (single- or three-phase)
+ *   - connection.sanctionedLoadKw  contracted load
+ *   - tariffCategoryId         billing class only (residential, commercial…);
+ *                              it never says whether a meter is time-of-use
+ *   - meter.meteringMode       the ONLY source of truth for time-of-use
+ *   - meter.multiplier         the device's multiplying factor
+ * Each metering mode maps to the set of meter *registers* a reading needs
+ * (readings will store one value per register per meter).
  */
 
 export const METER_TYPES = ["single_phase", "three_phase"] as const;
 export type MeterType = (typeof METER_TYPES)[number];
 
 /**
- * Phase 1 supports "standard" and records "time_of_use" for future use.
  * "net_metering" is intentionally NOT listed yet; it will be added together
  * with a new migration (ALTER TYPE ... ADD VALUE) when solar support lands.
  */
@@ -39,14 +46,17 @@ export function registersForMeteringMode(mode: MeteringMode): readonly MeterRegi
 
 /**
  * The consumer reference number never leaves the server in plain text.
- * Storage keeps three derived values (mirrors the database columns):
- *  - ciphertext: AES-256-GCM, decryptable only with the server key
- *  - fingerprint: keyed HMAC used for duplicate detection
+ * Storage keeps four derived values (mirrors the database columns):
+ *  - ciphertext: "v1.<kid>.<iv>.<tag>.<ct>", AES-256-GCM bound (AAD) to the
+ *    owning user and connection, decryptable only with the server keyring
+ *  - fingerprint: keyed HMAC-SHA256 used for duplicate detection
+ *  - fingerprintKeyVersion: id of the HMAC key that produced the fingerprint
  *  - last4: for masked display
  */
 export interface ProtectedReferenceNumber {
   ciphertext: string;
   fingerprint: string;
+  fingerprintKeyVersion: string;
   last4: string;
 }
 
@@ -59,17 +69,40 @@ export interface ConnectionRecord {
   nickname: string;
   referenceNumber: ProtectedReferenceNumber;
   meterType: MeterType;
-  meteringMode: MeteringMode;
   /** numeric(8,2) as a normalized string, or null when unknown. */
   sanctionedLoadKw: string | null;
-  /** numeric(10,4) as a normalized string. Defaults to "1.0000". */
-  meterMultiplier: string;
   status: ConnectionStatus;
   createdAt: string;
   updatedAt: string;
 }
 
-export type NewConnectionRecord = Omit<ConnectionRecord, "id" | "userId" | "createdAt" | "updatedAt">;
-export type ConnectionRecordPatch = Partial<NewConnectionRecord>;
+/**
+ * The id is chosen by the caller (the service) before the record exists,
+ * because the reference-number ciphertext is bound to it.
+ */
+export type NewConnectionRecord = Omit<ConnectionRecord, "userId" | "createdAt" | "updatedAt">;
+export type ConnectionRecordPatch = Partial<Omit<NewConnectionRecord, "id">>;
+
+/** Persistence shape — mirrors public.meters. */
+export interface MeterRecord {
+  id: string;
+  connectionId: string;
+  /** Denormalized owner (always equal to the connection's userId). */
+  userId: string;
+  serialNumber: string | null;
+  meteringMode: MeteringMode;
+  /** numeric(10,4) as a normalized string. Defaults to "1.0000". */
+  multiplier: string;
+  /** ISO date (YYYY-MM-DD) or null when unknown. */
+  installedAt: string | null;
+  /** ISO date (YYYY-MM-DD); null means this is the connection's active meter. */
+  removedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NewMeterRecord = Pick<MeterRecord, "serialNumber" | "meteringMode" | "multiplier" | "installedAt">;
+/** Corrections a user may make to the active meter from the connection form. */
+export type ActiveMeterPatch = Partial<Pick<MeterRecord, "meteringMode" | "multiplier">>;
 
 export const DEFAULT_METER_MULTIPLIER = "1.0000";

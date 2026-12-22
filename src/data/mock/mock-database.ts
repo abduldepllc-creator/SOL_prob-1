@@ -1,26 +1,40 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-import type { ConnectionRecord } from "@/domain/connections/types";
+import type { ConnectionRecord, MeterRecord } from "@/domain/connections/types";
 import type { Profile } from "@/domain/profiles/types";
 
 /**
  * Local development database for the mock adapter.
  *
- * - Persists to a gitignored JSON file (default .data/mock-db.json).
- * - Falls back to in-memory storage when the file system is unavailable
- *   (read-only deployments, permissions), logging a warning once.
- * - All operations run through a single queue, so concurrent server actions
- *   cannot interleave read-modify-write cycles.
- * - Transactions work on a deep copy and only commit if the callback
- *   succeeds; callers always receive copies, never live references.
+ * SINGLE PROCESS ONLY. State is loaded once and cached in this process; there
+ * is no cross-process locking. Never run two servers against the same file,
+ * and never use the mock adapter on Vercel or any serverless host (read-only
+ * or per-instance file systems, separate memory per instance, data lost on
+ * cold start). If the file changes underneath a running server, the next
+ * write fails loudly instead of overwriting the other change.
+ *
+ * Persistence is chosen once, at startup:
+ *   - "file":   a gitignored JSON file (default .data/mock-db.json)
+ *   - "memory": nothing is written; a warning is logged when the database is
+ *               created. A file database never silently degrades to memory.
+ *
+ * Guarantees:
+ *   - All operations run through one queue, so read-modify-write cycles
+ *     cannot interleave inside the process.
+ *   - A transaction works on a deep copy. It becomes visible only after it was
+ *     durably written (temp file + fsync + atomic rename). If the write fails,
+ *     the transaction rejects with MockDatabaseError and nothing changes.
+ *   - A missing file is seeded with demo data. A corrupt, unreadable or
+ *     outdated file is NEVER overwritten: loading fails with instructions to
+ *     run `npm run mock:reset`.
  *
  * This is NOT the production database and has no relationship to browser
- * storage. Phase 5 swaps it for Supabase behind the same repository
- * interfaces.
+ * storage. Phase 5 swaps it for Supabase behind the same repository interfaces.
  */
 
-export const MOCK_SCHEMA_VERSION = 1;
+export const MOCK_SCHEMA_VERSION = 2;
 
 /** Mock-only user record (Supabase Auth owns this table in production). */
 export interface MockUserRecord {
@@ -38,13 +52,18 @@ export interface MockDatabaseState {
   users: MockUserRecord[];
   profiles: Profile[];
   connections: ConnectionRecord[];
+  meters: MeterRecord[];
 }
 
 export interface MockDatabase {
   read<T>(fn: (state: Readonly<MockDatabaseState>) => T): Promise<T>;
   transaction<T>(fn: (draft: MockDatabaseState) => T): Promise<T>;
-  /** Current persistence mode (may degrade from "file" to "memory"). */
+  /** Persistence mode, fixed when the database is created. */
   readonly mode: "file" | "memory";
+}
+
+export interface MockDatabaseFileSystem {
+  rename: typeof rename;
 }
 
 export interface MockDatabaseOptions {
@@ -52,10 +71,24 @@ export interface MockDatabaseOptions {
   filePath: string;
   seed: () => MockDatabaseState;
   logger?: Pick<Console, "warn">;
+  /** Test seam for simulating Windows rename failures. */
+  fileSystem?: MockDatabaseFileSystem;
+  /** Delays between rename attempts on EPERM/EBUSY/EACCES (milliseconds). */
+  renameRetryDelaysMs?: readonly number[];
 }
 
 export const MOCK_DATA_NOTICE =
   "BijliWise local development data. Contains demonstration records only. Do not commit.";
+
+const RESET_HINT = 'Stop the dev server and run "npm run mock:reset" to start again from fresh demo data.';
+
+/** Every failure to load or durably save the mock database. */
+export class MockDatabaseError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "MockDatabaseError";
+  }
+}
 
 function isMockState(value: unknown): value is MockDatabaseState {
   if (typeof value !== "object" || value === null) return false;
@@ -64,7 +97,8 @@ function isMockState(value: unknown): value is MockDatabaseState {
     v.schemaVersion === MOCK_SCHEMA_VERSION &&
     Array.isArray(v.users) &&
     Array.isArray(v.profiles) &&
-    Array.isArray(v.connections)
+    Array.isArray(v.connections) &&
+    Array.isArray(v.meters)
   );
 }
 
@@ -74,70 +108,121 @@ function errorCode(error: unknown): string | undefined {
     : undefined;
 }
 
+const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+interface FileIdentity {
+  mtimeMs: number;
+  size: number;
+}
+
 export function createMockDatabase(options: MockDatabaseOptions): MockDatabase {
   const logger = options.logger ?? console;
+  const fs = options.fileSystem ?? { rename };
+  const retryDelays = options.renameRetryDelaysMs ?? [25, 50, 100, 200, 400];
   const filePath = resolve(options.filePath);
-  let mode: "file" | "memory" = options.persistence;
+  const mode = options.persistence;
   let state: MockDatabaseState | null = null;
+  /** What the file looked like after our last read/write; used to detect other writers. */
+  let known: FileIdentity | null = null;
   let queue: Promise<unknown> = Promise.resolve();
 
-  function degradeToMemory(reason: string, error?: unknown) {
-    if (mode === "memory") return;
-    mode = "memory";
+  if (mode === "memory") {
     logger.warn(
-      `[bijliwise] Mock database: ${reason}. Falling back to in-memory storage (data resets on restart).`,
-      error instanceof Error ? error.message : "",
+      "[bijliwise] Mock database is running IN MEMORY (MOCK_DB_PERSISTENCE=memory): " +
+        "every change is lost when the server restarts.",
     );
+  }
+
+  async function identity(): Promise<FileIdentity | null> {
+    try {
+      const s = await stat(filePath);
+      return { mtimeMs: s.mtimeMs, size: s.size };
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") return null;
+      throw error;
+    }
+  }
+
+  async function renameWithRetry(from: string, to: string): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.rename(from, to);
+        return;
+      } catch (error) {
+        // Windows briefly refuses to replace a file that an editor, antivirus
+        // or indexer has open. Retry, but never fall back to a non-atomic write.
+        if (!RETRYABLE_RENAME_CODES.has(errorCode(error) ?? "") || attempt >= retryDelays.length) throw error;
+        await sleep(retryDelays[attempt]);
+      }
+    }
   }
 
   async function persist(next: MockDatabaseState): Promise<void> {
     if (mode !== "file") return;
-    const json = `${JSON.stringify(next, null, 2)}\n`;
-    const tempPath = `${filePath}.${process.pid}.tmp`;
+    const tempPath = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
     try {
-      await mkdir(dirname(filePath), { recursive: true });
-      await writeFile(tempPath, json, "utf8");
-      try {
-        await rename(tempPath, filePath);
-      } catch (error) {
-        // Windows may refuse to replace a file another process has open.
-        if (errorCode(error) !== "EPERM" && errorCode(error) !== "EBUSY") throw error;
-        await writeFile(filePath, json, "utf8");
+      const current = await identity();
+      if (state && (current?.mtimeMs !== known?.mtimeMs || current?.size !== known?.size)) {
+        throw new MockDatabaseError(
+          `${filePath} was changed or removed outside this server (another process or a reset). ` +
+            `The mock database is single-process only; restart the dev server.`,
+        );
       }
+      await mkdir(dirname(filePath), { recursive: true });
+      const handle = await open(tempPath, "wx", 0o600);
+      try {
+        await handle.writeFile(`${JSON.stringify(next, null, 2)}\n`, "utf8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await renameWithRetry(tempPath, filePath);
+      known = await identity();
     } catch (error) {
-      degradeToMemory(`could not write ${filePath}`, error);
+      await unlink(tempPath).catch(() => undefined);
+      if (error instanceof MockDatabaseError) throw error;
+      throw new MockDatabaseError(`Could not save the mock database to ${filePath}: ${(error as Error).message}`, {
+        cause: error,
+      });
     }
   }
 
   async function load(): Promise<MockDatabaseState> {
     if (state) return state;
-
-    if (mode === "file") {
-      try {
-        const parsed: unknown = JSON.parse(await readFile(filePath, "utf8"));
-        if (isMockState(parsed)) {
-          state = parsed;
-          return state;
-        }
-        const backup = `${filePath}.incompatible-${Date.now()}`;
-        await rename(filePath, backup);
-        logger.warn(`[bijliwise] Mock database schema changed; previous file moved to ${backup}. Re-seeding demo data.`);
-      } catch (error) {
-        if (errorCode(error) !== "ENOENT") {
-          if (error instanceof SyntaxError) {
-            const backup = `${filePath}.corrupt-${Date.now()}`;
-            await rename(filePath, backup).catch(() => undefined);
-            logger.warn(`[bijliwise] Mock database file was not valid JSON; moved to ${backup}. Re-seeding demo data.`);
-          } else {
-            degradeToMemory(`could not read ${filePath}`, error);
-          }
-        }
-      }
+    if (mode === "memory") {
+      state = options.seed();
+      return state;
     }
 
-    const seeded = options.seed();
-    await persist(seeded);
-    state = seeded;
+    let text: string;
+    try {
+      text = await readFile(filePath, "utf8");
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") {
+        throw new MockDatabaseError(`Could not read ${filePath}: ${(error as Error).message}`, { cause: error });
+      }
+      const seeded = options.seed();
+      await persist(seeded);
+      state = seeded;
+      return state;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      throw new MockDatabaseError(`${filePath} is not valid JSON and was left untouched. ${RESET_HINT}`, { cause: error });
+    }
+    if (!isMockState(parsed)) {
+      const version = (parsed as { schemaVersion?: unknown } | null)?.schemaVersion;
+      throw new MockDatabaseError(
+        `${filePath} has an unsupported format (schemaVersion ${String(version)}, expected ${MOCK_SCHEMA_VERSION}) ` +
+          `and was left untouched. ${RESET_HINT}`,
+      );
+    }
+    known = await identity();
+    state = parsed;
     return state;
   }
 
@@ -148,9 +233,7 @@ export function createMockDatabase(options: MockDatabaseOptions): MockDatabase {
   }
 
   return {
-    get mode() {
-      return mode;
-    },
+    mode,
     read(fn) {
       return enqueue(async () => structuredClone(fn(await load())));
     },
@@ -158,7 +241,7 @@ export function createMockDatabase(options: MockDatabaseOptions): MockDatabase {
       return enqueue(async () => {
         const draft = structuredClone(await load());
         const result = fn(draft);
-        await persist(draft);
+        await persist(draft); // throws -> the draft is discarded (rollback)
         state = draft;
         return structuredClone(result);
       });

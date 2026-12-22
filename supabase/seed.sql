@@ -9,6 +9,9 @@
 -- verified source.
 --
 -- The IDs below must match src/data/reference/*.ts (enforced by a unit test).
+-- Tariff categories describe the billing class only. Time-of-use is recorded
+-- on the meter (meters.metering_mode), never as a category; ID ...0005
+-- (formerly RESIDENTIAL_TOU) is retired and must not be reused.
 
 insert into public.providers (id, code, name, region, is_active, sort_order) values
   ('b1000000-0000-4000-8000-000000000001', 'LESCO',      'Lahore Electric Supply Company',     'Lahore',     true, 10),
@@ -33,7 +36,6 @@ insert into public.tariff_categories (id, code, name, description, sector, is_ac
   ('c1000000-0000-4000-8000-000000000002', 'RESIDENTIAL_PROTECTED',     'Residential — Protected',     'Residential consumers shown as "protected" on their bill.',                                     'residential',      true, 20),
   ('c1000000-0000-4000-8000-000000000003', 'RESIDENTIAL_NON_PROTECTED', 'Residential — Non-protected', 'Residential consumers shown as "non-protected" / "unprotected" on their bill.',                  'residential',      true, 30),
   ('c1000000-0000-4000-8000-000000000004', 'RESIDENTIAL_LIFELINE',      'Residential — Lifeline',      'Residential lifeline consumers as shown on their bill.',                                         'residential',      true, 40),
-  ('c1000000-0000-4000-8000-000000000005', 'RESIDENTIAL_TOU',           'Residential — Time of Use',   'Residential connections billed with peak and off-peak readings.',                               'residential',      true, 50),
   ('c1000000-0000-4000-8000-000000000006', 'COMMERCIAL',                'Commercial',                  'Shops, offices and other commercial premises.',                                                  'commercial',       true, 60),
   ('c1000000-0000-4000-8000-000000000007', 'GENERAL_SERVICES',          'General Services',            'Institutions and public-service premises.',                                                      'general_services', true, 70),
   ('c1000000-0000-4000-8000-000000000008', 'INDUSTRIAL',                'Industrial',                  'Industrial supply.',                                                                             'industrial',       true, 80),

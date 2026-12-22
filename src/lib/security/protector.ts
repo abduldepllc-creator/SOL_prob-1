@@ -9,13 +9,13 @@ import {
 
 let protector: ReferenceNumberProtector | null = null;
 
-/** Process-wide protector configured from the server environment. */
+/** Process-wide protector configured from the server environment's keyrings. */
 export function getReferenceNumberProtector(): ReferenceNumberProtector {
   if (!protector) {
     const env = getServerEnv();
     protector = createReferenceNumberProtector({
-      encryptionKey: env.referenceEncryptionKey,
-      hashKey: env.referenceHashKey,
+      encryption: env.referenceEncryptionKeyring,
+      hashing: env.referenceHashKeyring,
     });
   }
   return protector;

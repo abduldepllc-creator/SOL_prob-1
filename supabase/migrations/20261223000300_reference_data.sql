@@ -25,6 +25,14 @@ create table public.providers (
   constraint providers_code_unique unique (code)
 );
 
+-- Lock the table down immediately, in the same migration that creates it.
+-- Supabase's default privileges grant ALL on new public tables to anon and
+-- authenticated; without this, the table would be readable and writable
+-- through the API until a later migration ran. Grants and policies are added
+-- deliberately in 20261223000500_row_level_security.sql.
+alter table public.providers enable row level security;
+revoke all on public.providers from anon, authenticated;
+
 comment on table public.providers is
   'Electricity distribution companies. Reference data only — contains no tariff information.';
 
@@ -61,8 +69,17 @@ create table public.tariff_categories (
   constraint tariff_categories_code_unique unique (code)
 );
 
+-- Lock the table down immediately, in the same migration that creates it.
+-- Supabase's default privileges grant ALL on new public tables to anon and
+-- authenticated; without this, the table would be readable and writable
+-- through the API until a later migration ran. Grants and policies are added
+-- deliberately in 20261223000500_row_level_security.sql.
+alter table public.tariff_categories enable row level security;
+revoke all on public.tariff_categories from anon, authenticated;
+
 comment on table public.tariff_categories is
-  'How a connection is classified on its bill (e.g. residential, commercial). Labels only — no rates.';
+  'How a connection is classified on its bill (e.g. residential, commercial). Labels only — no rates. '
+  'Time-of-use is a meter property (meters.metering_mode), never a category.';
 
 create index tariff_categories_active_sort_idx on public.tariff_categories (is_active, sort_order);
 

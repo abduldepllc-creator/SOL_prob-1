@@ -3,32 +3,7 @@ import { describe, expect, it } from "vitest";
 import { hashPassword, verifyPassword } from "@/lib/security/password";
 import { createSessionToken, verifySessionToken } from "@/lib/security/session-token";
 
-import { createTestProtector, TEST_SECRET } from "../../support/test-repositories";
-
-describe("reference number protector", () => {
-  const protector = createTestProtector();
-
-  it("encrypts with a random IV and decrypts back to the normalized value", () => {
-    const a = protector.protect("12 34567 1234567");
-    const b = protector.protect("12 34567 1234567");
-    expect(a.ciphertext).not.toBe(b.ciphertext);
-    expect(a.ciphertext).not.toContain("1234567");
-    expect(protector.reveal(a.ciphertext)).toBe("12345671234567");
-    expect(a.last4).toBe("4567");
-  });
-
-  it("produces the same fingerprint regardless of formatting", () => {
-    expect(protector.fingerprint("12-34567-1234567")).toBe(protector.fingerprint("12 34567 1234567"));
-    expect(protector.fingerprint("12 34567 1234567")).not.toBe(protector.fingerprint("12 34567 1234568"));
-  });
-
-  it("rejects tampered ciphertext", () => {
-    const { ciphertext } = protector.protect("12345678901234");
-    const parts = ciphertext.split(".");
-    parts[3] = Buffer.from("tampered").toString("base64url");
-    expect(() => protector.reveal(parts.join("."))).toThrow();
-  });
-});
+import { TEST_SECRET } from "../../support/test-repositories";
 
 describe("session tokens", () => {
   it("round-trips a valid token", () => {

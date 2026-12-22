@@ -38,10 +38,50 @@ describe("connection service", () => {
       tariffCategory: { code: "COMMERCIAL" },
       referenceNumberMasked: "•••• •••• 012U",
       sanctionedLoadKw: "7.50",
-      meterMultiplier: "1.0000",
-      registers: ["total"],
+      meter: { meteringMode: "standard", multiplier: "1.0000", registers: ["total"], serialNumber: null },
     });
     expect(JSON.stringify(result.value)).not.toContain("6789012");
+    expect(Object.keys(result.value)).not.toContain("meteringMode"); // lives on the meter only
+  });
+
+  it("records time-of-use on the meter, independent of the tariff category (audit I7)", async () => {
+    const { service } = setup();
+    const result = await service.create(demo.id, {
+      ...validInput,
+      tariffCategoryId: "c1000000-0000-4000-8000-000000000001", // Residential
+      meteringMode: "time_of_use",
+      meterMultiplier: "2",
+    });
+    expect(result.ok && result.value.meter).toMatchObject({
+      meteringMode: "time_of_use",
+      registers: ["peak", "off_peak"],
+      multiplier: "2.0000",
+    });
+  });
+
+  it("binds the stored ciphertext to the new connection's id", async () => {
+    const { service, repos, protector } = setup();
+    const result = await service.create(demo.id, validInput);
+    if (!result.ok) throw new Error("create failed");
+    const stored = await repos.connections.getById(demo.id, result.value.id);
+    if (!stored.ok) throw new Error("not stored");
+    expect(protector.reveal(stored.value.referenceNumber.ciphertext, { userId: demo.id, connectionId: result.value.id })).toBe(
+      "05123456789012U",
+    );
+  });
+
+  it("corrects the active meter on edit without creating a second meter", async () => {
+    const { service, repos } = setup();
+    const created = await service.create(demo.id, validInput);
+    if (!created.ok) throw new Error("setup failed");
+    const updated = await service.update(demo.id, created.value.id, {
+      ...validInput,
+      referenceNumber: "",
+      meteringMode: "time_of_use",
+      meterMultiplier: "1.5",
+    });
+    expect(updated.ok && updated.value.meter).toMatchObject({ meteringMode: "time_of_use", multiplier: "1.5000" });
+    expect(await repos.meters.listByConnection(demo.id, created.value.id)).toHaveLength(1);
   });
 
   it("returns field errors for invalid input", async () => {

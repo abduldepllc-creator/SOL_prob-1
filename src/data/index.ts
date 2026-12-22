@@ -37,7 +37,7 @@ function getMockDatabase(): MockDatabase {
       seed: () =>
         createDemoSeed({
           hashPassword,
-          protectReferenceNumber: (raw) => protector.protect(raw),
+          protectReferenceNumber: (raw, context) => protector.protect(raw, context),
           now: () => new Date(),
         }),
     });
@@ -63,10 +63,14 @@ export function getRepositories(): Repositories {
       });
       return repositories;
     case "supabase":
-      throw new Error(
-        "DATA_ADAPTER=supabase is not available yet. The Supabase adapter is delivered in Phase 5; use DATA_ADAPTER=mock.",
-      );
+      // Unreachable: getServerEnv() refuses this value until Phase 5.
+      throw new Error("DATA_ADAPTER=supabase is not available until Phase 5.");
   }
+}
+
+/** Prepares the active adapter at startup (loads or seeds the mock database). */
+export async function initializeDataLayer(): Promise<void> {
+  if (getServerEnv().dataAdapter === "mock") await getMockDatabase().read(() => null);
 }
 
 export function isMockAdapter(): boolean {

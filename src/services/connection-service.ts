@@ -5,6 +5,7 @@ import {
   type ConnectionRecord,
   type ConnectionRecordPatch,
   type ConnectionStatus,
+  type MeterRecord,
   type MeterRegisterKind,
   type MeterType,
   type MeteringMode,
@@ -20,6 +21,17 @@ import {
 } from "@/lib/validation/connection-schemas";
 import { err, ok, type Result } from "@/types/result";
 
+/** The connection's active meter, as the UI sees it. */
+export interface MeterView {
+  id: string;
+  serialNumber: string | null;
+  meteringMode: MeteringMode;
+  /** Registers a reading of this meter must capture (derived from meteringMode). */
+  registers: readonly MeterRegisterKind[];
+  multiplier: string;
+  installedAt: string | null;
+}
+
 /** What the UI receives. The reference number is only ever masked. */
 export interface ConnectionView {
   id: string;
@@ -28,10 +40,9 @@ export interface ConnectionView {
   tariffCategory: Pick<TariffCategory, "id" | "code" | "name"> | null;
   referenceNumberMasked: string;
   meterType: MeterType;
-  meteringMode: MeteringMode;
-  registers: readonly MeterRegisterKind[];
   sanctionedLoadKw: string | null;
-  meterMultiplier: string;
+  /** Null only if the active meter was removed without a replacement. */
+  meter: MeterView | null;
   status: ConnectionStatus;
   createdAt: string;
   updatedAt: string;
@@ -49,16 +60,29 @@ export interface ConnectionFormOptions {
 }
 
 export interface ConnectionServiceDependencies {
-  repos: Pick<Repositories, "connections" | "providers" | "tariffCategories">;
+  repos: Pick<Repositories, "connections" | "meters" | "providers" | "tariffCategories">;
   protector: {
-    protect(raw: string): ProtectedReferenceNumber;
-    fingerprint(raw: string): string;
+    protect(raw: string, context: { userId: string; connectionId: string }): ProtectedReferenceNumber;
   };
+  /** Generates connection ids. The id is needed before insert: the ciphertext is bound to it. */
+  newId?: () => string;
 }
 
 const NOT_FOUND = "Connection not found.";
 
-export function createConnectionService({ repos, protector }: ConnectionServiceDependencies) {
+function toMeterView(meter: MeterRecord | undefined): MeterView | null {
+  if (!meter) return null;
+  return {
+    id: meter.id,
+    serialNumber: meter.serialNumber,
+    meteringMode: meter.meteringMode,
+    registers: registersForMeteringMode(meter.meteringMode),
+    multiplier: meter.multiplier,
+    installedAt: meter.installedAt,
+  };
+}
+
+export function createConnectionService({ repos, protector, newId = () => crypto.randomUUID() }: ConnectionServiceDependencies) {
   async function lookups() {
     const [providers, categories] = await Promise.all([
       repos.providers.listActive(),
@@ -70,7 +94,11 @@ export function createConnectionService({ repos, protector }: ConnectionServiceD
     };
   }
 
-  function toView(record: ConnectionRecord, maps: Awaited<ReturnType<typeof lookups>>): ConnectionView {
+  function toView(
+    record: ConnectionRecord,
+    maps: Awaited<ReturnType<typeof lookups>>,
+    activeMeter: MeterRecord | undefined,
+  ): ConnectionView {
     const provider = maps.provider.get(record.providerId);
     const category = maps.category.get(record.tariffCategoryId);
     return {
@@ -80,10 +108,8 @@ export function createConnectionService({ repos, protector }: ConnectionServiceD
       tariffCategory: category ? { id: category.id, code: category.code, name: category.name } : null,
       referenceNumberMasked: maskReferenceNumber(record.referenceNumber.last4),
       meterType: record.meterType,
-      meteringMode: record.meteringMode,
-      registers: registersForMeteringMode(record.meteringMode),
       sanctionedLoadKw: record.sanctionedLoadKw,
-      meterMultiplier: record.meterMultiplier,
+      meter: toMeterView(activeMeter),
       status: record.status,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
@@ -113,21 +139,27 @@ export function createConnectionService({ repos, protector }: ConnectionServiceD
     return ok(true);
   }
 
-  async function single(record: Result<ConnectionRecord>): Promise<Result<ConnectionView>> {
+  async function single(userId: string, record: Result<ConnectionRecord>): Promise<Result<ConnectionView>> {
     if (!record.ok) return record;
-    return ok(toView(record.value, await lookups()));
+    const [maps, meters] = await Promise.all([lookups(), repos.meters.listByConnection(userId, record.value.id)]);
+    return ok(toView(record.value, maps, meters.find((m) => m.removedAt === null)));
   }
 
   return {
     async list(userId: string): Promise<ConnectionView[]> {
-      const [records, maps] = await Promise.all([repos.connections.listByUser(userId), lookups()]);
+      const [records, maps, activeMeters] = await Promise.all([
+        repos.connections.listByUser(userId),
+        lookups(),
+        repos.meters.listActiveByUser(userId),
+      ]);
+      const meterByConnection = new Map(activeMeters.map((m) => [m.connectionId, m]));
       return records
         .sort(
           (a, b) =>
             Number(a.status !== "active") - Number(b.status !== "active") ||
             a.createdAt.localeCompare(b.createdAt),
         )
-        .map((r) => toView(r, maps));
+        .map((r) => toView(r, maps, meterByConnection.get(r.id)));
     },
 
     async summarize(userId: string): Promise<ConnectionSummary> {
@@ -138,7 +170,7 @@ export function createConnectionService({ repos, protector }: ConnectionServiceD
 
     async get(userId: string, id: string): Promise<Result<ConnectionView>> {
       if (!entityIdSchema.safeParse(id).success) return err("NOT_FOUND", NOT_FOUND);
-      return single(await repos.connections.getById(userId, id));
+      return single(userId, await repos.connections.getById(userId, id));
     },
 
     async getFormOptions(): Promise<ConnectionFormOptions> {
@@ -157,18 +189,23 @@ export function createConnectionService({ repos, protector }: ConnectionServiceD
       const refs = await checkReferences(data.providerId, data.tariffCategoryId);
       if (!refs.ok) return refs;
 
-      const created = await repos.connections.create(userId, {
-        providerId: data.providerId,
-        tariffCategoryId: data.tariffCategoryId,
-        nickname: data.nickname,
-        referenceNumber: protector.protect(data.referenceNumber),
-        meterType: data.meterType,
-        meteringMode: data.meteringMode,
-        sanctionedLoadKw: data.sanctionedLoadKw,
-        meterMultiplier: data.meterMultiplier,
-        status: data.status,
-      });
-      return single(created);
+      // The connection and its first meter are created in one atomic write.
+      const id = newId();
+      const created = await repos.connections.create(
+        userId,
+        {
+          id,
+          providerId: data.providerId,
+          tariffCategoryId: data.tariffCategoryId,
+          nickname: data.nickname,
+          referenceNumber: protector.protect(data.referenceNumber, { userId, connectionId: id }),
+          meterType: data.meterType,
+          sanctionedLoadKw: data.sanctionedLoadKw,
+          status: data.status,
+        },
+        { meteringMode: data.meteringMode, multiplier: data.meterMultiplier, serialNumber: null, installedAt: null },
+      );
+      return single(userId, created);
     },
 
     async update(userId: string, id: string, input: unknown): Promise<Result<ConnectionView>> {
@@ -188,21 +225,24 @@ export function createConnectionService({ repos, protector }: ConnectionServiceD
         tariffCategoryId: data.tariffCategoryId,
         nickname: data.nickname,
         meterType: data.meterType,
-        meteringMode: data.meteringMode,
         sanctionedLoadKw: data.sanctionedLoadKw,
-        meterMultiplier: data.meterMultiplier,
         status: data.status,
       };
-      if (data.referenceNumber) patch.referenceNumber = protector.protect(data.referenceNumber);
+      if (data.referenceNumber) {
+        patch.referenceNumber = protector.protect(data.referenceNumber, { userId, connectionId: id });
+      }
 
-      return single(await repos.connections.update(userId, id, patch));
+      // Metering mode and multiplier on the form correct the active meter in
+      // place (data-entry fixes). Replacing a meter is a separate, later flow.
+      const meterPatch = { meteringMode: data.meteringMode, multiplier: data.meterMultiplier };
+      return single(userId, await repos.connections.update(userId, id, patch, meterPatch));
     },
 
     async setStatus(userId: string, id: string, status: unknown): Promise<Result<ConnectionView>> {
       if (!entityIdSchema.safeParse(id).success) return err("NOT_FOUND", NOT_FOUND);
       const parsed = connectionStatusSchema.safeParse(status);
       if (!parsed.success) return err("VALIDATION", "Unknown connection status.");
-      return single(await repos.connections.update(userId, id, { status: parsed.data }));
+      return single(userId, await repos.connections.update(userId, id, { status: parsed.data }));
     },
 
     async remove(userId: string, id: string): Promise<Result<{ id: string }>> {

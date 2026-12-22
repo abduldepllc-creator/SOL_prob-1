@@ -1,0 +1,24 @@
+import "server-only";
+
+import { getServerEnv } from "@/config/env";
+import { initializeDataLayer } from "@/data";
+
+/**
+ * Everything that must be valid before the server handles a request.
+ * Called once from src/instrumentation.ts; throws on any problem.
+ */
+export async function prepareServer(): Promise<void> {
+  const env = getServerEnv();
+
+  if (env.mockAdapterInProduction) {
+    console.warn(
+      "[bijliwise] WARNING: the MOCK adapter is running with NODE_ENV=production because " +
+        "ALLOW_MOCK_ADAPTER_IN_PRODUCTION=true. This is only for testing a production build locally. " +
+        "Never set it on a deployment: demo sign-in is enabled and data lives in a local file.",
+    );
+  }
+
+  // Loads (or seeds) the mock database now, so an unreadable or corrupt file
+  // stops startup instead of failing on the first request.
+  await initializeDataLayer();
+}

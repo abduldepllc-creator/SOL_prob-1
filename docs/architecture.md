@@ -72,7 +72,7 @@ stays reserved for shadcn primitives.
 | **Reference numbers protected in the app** | AES-256-GCM ciphertext, an HMAC fingerprint for duplicate checks and the last 4 characters for display. The plaintext is never stored, and the UI only ever receives the masked form. |
 | **Integer paisa for money** | `domain/shared/money.ts`. No floating-point rupees. |
 | **Decimal strings for quantities** | `domain/shared/decimal.ts`. kW and multipliers are normalized strings matching `numeric(p,s)`, compared through scaled BigInts. |
-| **Metering modelled as type + mode + registers** | `meterType` (phase) and `meteringMode` are separate. Each mode maps to meter registers (`standard → total`, `time_of_use → peak + off_peak`), so TOU and net-metering (`import/export`) can be added without reshaping connections. |
+| **Connections and meters are separate** | The connection holds supply facts (`meterType` = phase, sanctioned load, tariff category = billing class). A connection has many `meters` over time, with at most one active. The meter holds `meteringMode`, the **only** source of truth for time-of-use, and the `multiplier`. Each mode maps to registers (`standard → total`, `time_of_use → peak + off_peak`), so readings can store one value per register per meter, and net-metering (`import/export`) can be added later. The connection form stays simple: metering mode and multiplier on the form set or correct the active meter. |
 | **Validation shared by client and server** | The same Zod schema validates on the client for instant feedback and again in the service. The server is always authoritative. |
 | **Cache Components** (Next 16) | Session reads happen at request time behind `<Suspense>`. Page shells and navigation prerender, and session-dependent content streams in with skeleton fallbacks. `getCurrentUser()` calls `connection()` first, so nothing session-related is ever prerendered at build. |
 | **Proxy is not the security boundary** | `proxy.ts` only redirects requests that have no session cookie. Every page and server action verifies the session through `requireUser()`. |
@@ -92,7 +92,8 @@ stays reserved for shadcn primitives.
 
 See [database.md](database.md#mock-adapter) for details. In short:
 
-- Data is persisted to a gitignored `.data/mock-db.json`, with an in-memory fallback.
+- Data is persisted to a gitignored `.data/mock-db.json` (or kept in memory, chosen at startup). It is single-process only and must never run on serverless hosts.
+- A failed write is rolled back and reported as an error; corrupt or outdated files are never overwritten.
 - Writes are serialized, file replacement is atomic, and transactions roll back on error.
 - Callers always get deep copies, never live records.
 - The demo seed is regenerated if the file is deleted (`npm run mock:reset`).

@@ -71,3 +71,38 @@ test("users cannot see or open each other's connections", async ({ page }) => {
   await page.goto("/connections/e0000000-0000-4000-8000-000000000001/edit");
   await expect(page.getByText("We couldn't find that page")).toBeVisible();
 });
+
+test("time of use is chosen as the metering mode, not as a tariff category", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/connections/new");
+
+  // No tariff category duplicates the time-of-use metering mode.
+  await page.getByLabel("Tariff category").click();
+  await expect(page.getByRole("option", { name: /time of use/i })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.getByLabel("Nickname").fill("E2E TOU");
+  await chooseOption(page, "Electricity provider", /IESCO/);
+  await page.getByLabel("Reference / consumer number").fill("07 22222 3333444");
+  await chooseOption(page, "Tariff category", /^Residential$/);
+  await chooseOption(page, "Metering", /Time of use/);
+  await page.getByLabel("Meter multiplier").fill("2");
+  await page.getByRole("button", { name: "Add connection" }).click();
+
+  // The connection was created together with its active meter.
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("E2E TOU");
+  await expect(page.getByText("Peak register", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText("Off-peak register", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText("2×", { exact: true }).filter({ visible: true })).toBeVisible();
+
+  // Editing corrects the active meter.
+  await page.getByRole("link", { name: "Edit" }).click();
+  // The hidden (Activity-preserved) "new connection" form shares field ids, so
+  // pick the visible combobox rather than resolving by exact label.
+  await page.getByRole("combobox", { name: /Metering/ }).filter({ visible: true }).click();
+  await page.getByRole("option", { name: "Standard" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("E2E TOU");
+  await expect(page.getByText("Total register", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText("Peak register", { exact: true }).filter({ visible: true })).toHaveCount(0);
+});

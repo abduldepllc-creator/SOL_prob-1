@@ -42,9 +42,9 @@ async function EditConnection({ params }: { params: Promise<{ id: string }> }) {
               tariffCategoryId: c.tariffCategory?.id ?? "",
               referenceNumber: "",
               meterType: c.meterType,
-              meteringMode: c.meteringMode,
+              meteringMode: c.meter?.meteringMode ?? "standard",
               sanctionedLoadKw: c.sanctionedLoadKw ?? "",
-              meterMultiplier: c.meterMultiplier,
+              meterMultiplier: c.meter?.multiplier ?? "1",
               status: c.status,
             }}
           />

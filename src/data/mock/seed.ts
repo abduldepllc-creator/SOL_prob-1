@@ -1,20 +1,20 @@
-import type { ConnectionRecord } from "@/domain/connections/types";
+import type { ConnectionRecord, MeterRecord, ProtectedReferenceNumber } from "@/domain/connections/types";
 import type { Profile } from "@/domain/profiles/types";
-import type { ProtectedReferenceNumber } from "@/domain/connections/types";
 
 import { DEMO_ACCOUNTS } from "./demo-accounts";
 import { MOCK_DATA_NOTICE, MOCK_SCHEMA_VERSION, type MockDatabaseState } from "./mock-database";
 
 export interface SeedDependencies {
   hashPassword(password: string): string;
-  protectReferenceNumber(raw: string): ProtectedReferenceNumber;
+  protectReferenceNumber(raw: string, context: { userId: string; connectionId: string }): ProtectedReferenceNumber;
   now(): Date;
 }
 
 /**
  * Demonstration records for local development. Every connection nickname is
  * suffixed "(Demo)" and every reference number starts with "DEMO" so demo
- * data can never be mistaken for a real account.
+ * data can never be mistaken for a real account. Every connection gets one
+ * active meter, like connections created through the app.
  */
 export function createDemoSeed(deps: SeedDependencies): MockDatabaseState {
   const now = deps.now();
@@ -44,11 +44,56 @@ export function createDemoSeed(deps: SeedDependencies): MockDatabaseState {
       id,
       userId,
       ...rest,
-      referenceNumber: deps.protectReferenceNumber(referenceNumber),
+      referenceNumber: deps.protectReferenceNumber(referenceNumber, { userId, connectionId: id }),
       createdAt: daysAgo(createdDaysAgo),
       updatedAt: daysAgo(createdDaysAgo),
     };
   };
+
+  const meter = (
+    id: string,
+    owner: ConnectionRecord,
+    fields: Pick<MeterRecord, "meteringMode" | "multiplier" | "serialNumber" | "installedAt">,
+  ): MeterRecord => ({
+    id,
+    connectionId: owner.id,
+    userId: owner.userId,
+    ...fields,
+    removedAt: null,
+    createdAt: owner.createdAt,
+    updatedAt: owner.updatedAt,
+  });
+
+  const home = connection("e0000000-0000-4000-8000-000000000001", primary.id, {
+    providerId: "b1000000-0000-4000-8000-000000000001", // LESCO
+    tariffCategoryId: "c1000000-0000-4000-8000-000000000001", // Residential
+    nickname: "Home (Demo)",
+    referenceNumber: "DEMO 0000 0000 1001",
+    meterType: "single_phase",
+    sanctionedLoadKw: "5.00",
+    status: "active",
+    createdDaysAgo: 21,
+  });
+  const parents = connection("e0000000-0000-4000-8000-000000000002", primary.id, {
+    providerId: "b1000000-0000-4000-8000-000000000004", // IESCO
+    tariffCategoryId: "c1000000-0000-4000-8000-000000000001", // Residential (time-of-use is a meter property)
+    nickname: "Parents' house (Demo)",
+    referenceNumber: "DEMO 0000 0000 2002",
+    meterType: "three_phase",
+    sanctionedLoadKw: "7.50",
+    status: "inactive",
+    createdDaysAgo: 9,
+  });
+  const neighbourFlat = connection("e0000000-0000-4000-8000-000000000003", neighbour.id, {
+    providerId: "b1000000-0000-4000-8000-000000000002", // K-Electric
+    tariffCategoryId: "c1000000-0000-4000-8000-000000000001",
+    nickname: "Neighbour flat (Demo)",
+    referenceNumber: "DEMO 0000 0000 3003",
+    meterType: "single_phase",
+    sanctionedLoadKw: null,
+    status: "active",
+    createdDaysAgo: 14,
+  });
 
   return {
     schemaVersion: MOCK_SCHEMA_VERSION,
@@ -61,43 +106,11 @@ export function createDemoSeed(deps: SeedDependencies): MockDatabaseState {
       createdAt: daysAgo(30),
     })),
     profiles,
-    connections: [
-      connection("e0000000-0000-4000-8000-000000000001", primary.id, {
-        providerId: "b1000000-0000-4000-8000-000000000001", // LESCO
-        tariffCategoryId: "c1000000-0000-4000-8000-000000000001", // Residential
-        nickname: "Home (Demo)",
-        referenceNumber: "DEMO 0000 0000 1001",
-        meterType: "single_phase",
-        meteringMode: "standard",
-        sanctionedLoadKw: "5.00",
-        meterMultiplier: "1.0000",
-        status: "active",
-        createdDaysAgo: 21,
-      }),
-      connection("e0000000-0000-4000-8000-000000000002", primary.id, {
-        providerId: "b1000000-0000-4000-8000-000000000004", // IESCO
-        tariffCategoryId: "c1000000-0000-4000-8000-000000000005", // Residential TOU
-        nickname: "Parents' house (Demo)",
-        referenceNumber: "DEMO 0000 0000 2002",
-        meterType: "three_phase",
-        meteringMode: "time_of_use",
-        sanctionedLoadKw: "7.50",
-        meterMultiplier: "1.0000",
-        status: "inactive",
-        createdDaysAgo: 9,
-      }),
-      connection("e0000000-0000-4000-8000-000000000003", neighbour.id, {
-        providerId: "b1000000-0000-4000-8000-000000000002", // K-Electric
-        tariffCategoryId: "c1000000-0000-4000-8000-000000000001",
-        nickname: "Neighbour flat (Demo)",
-        referenceNumber: "DEMO 0000 0000 3003",
-        meterType: "single_phase",
-        meteringMode: "standard",
-        sanctionedLoadKw: null,
-        meterMultiplier: "1.0000",
-        status: "active",
-        createdDaysAgo: 14,
-      }),
+    connections: [home, parents, neighbourFlat],
+    meters: [
+      meter("f0000000-0000-4000-8000-000000000001", home, { meteringMode: "standard", multiplier: "1.0000", serialNumber: null, installedAt: null }),
+      meter("f0000000-0000-4000-8000-000000000002", parents, { meteringMode: "time_of_use", multiplier: "1.0000", serialNumber: "DEMO-TOU-2002", installedAt: null }),
+      meter("f0000000-0000-4000-8000-000000000003", neighbourFlat, { meteringMode: "standard", multiplier: "1.0000", serialNumber: null, installedAt: null }),
     ],
   };
 }

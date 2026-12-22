@@ -17,7 +17,8 @@ function ProviderChip({ code }: { code: string }) {
 }
 
 function meterSummary(c: ConnectionView) {
-  return `${METER_TYPE_LABELS[c.meterType]} · ${METERING_MODE_SHORT_LABELS[c.meteringMode]}`;
+  const phase = METER_TYPE_LABELS[c.meterType];
+  return c.meter ? `${phase} · ${METERING_MODE_SHORT_LABELS[c.meter.meteringMode]}` : phase;
 }
 
 /** Responsive list: cards on small screens, a table from md upwards. */

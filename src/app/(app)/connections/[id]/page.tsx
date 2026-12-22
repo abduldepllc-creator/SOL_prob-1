@@ -69,22 +69,33 @@ async function ConnectionDetail({ params }: { params: Promise<{ id: string }> })
               <Detail label="Provider">{c.provider ? `${c.provider.code} · ${c.provider.name}` : "—"}</Detail>
               <Detail label="Tariff category">{c.tariffCategory?.name ?? "—"}</Detail>
               <Detail label="Meter type">{METER_TYPE_LABELS[c.meterType]}</Detail>
-              <Detail label="Metering">
-                {METERING_MODE_LABELS[c.meteringMode]}
-                <span className="mt-1.5 flex flex-wrap gap-1.5">
-                  {c.registers.map((r) => (
-                    <Badge key={r} variant="outline">
-                      {REGISTER_LABELS[r]} register
-                    </Badge>
-                  ))}
-                </span>
-              </Detail>
               <Detail label="Sanctioned load">
                 <span className="numeric">{c.sanctionedLoadKw ? `${formatDecimal(c.sanctionedLoadKw)} kW` : "Not provided"}</span>
               </Detail>
-              <Detail label="Meter multiplier">
-                <span className="numeric">{formatDecimal(c.meterMultiplier)}×</span>
-              </Detail>
+              {c.meter ? (
+                <>
+                  <Detail label="Metering">
+                    {METERING_MODE_LABELS[c.meter.meteringMode]}
+                    <span className="mt-1.5 flex flex-wrap gap-1.5">
+                      {c.meter.registers.map((r) => (
+                        <Badge key={r} variant="outline">
+                          {REGISTER_LABELS[r]} register
+                        </Badge>
+                      ))}
+                    </span>
+                  </Detail>
+                  <Detail label="Meter multiplier">
+                    <span className="numeric">{formatDecimal(c.meter.multiplier)}×</span>
+                  </Detail>
+                  {c.meter.serialNumber ? (
+                    <Detail label="Meter serial number">
+                      <span className="font-mono">{c.meter.serialNumber}</span>
+                    </Detail>
+                  ) : null}
+                </>
+              ) : (
+                <Detail label="Meter">No active meter</Detail>
+              )}
               <Detail label="Added">{formatDateTime(c.createdAt)}</Detail>
               <Detail label="Last updated">{formatDateTime(c.updatedAt)}</Detail>
             </dl>

@@ -236,11 +236,15 @@ export function ConnectionForm({
           <FormField
             id="meteringMode"
             label="Metering"
-            hint={values.meteringMode === "time_of_use" ? "Peak/off-peak calculations arrive in a future phase." : undefined}
+            hint={
+              values.meteringMode === "time_of_use"
+                ? "Peak/off-peak calculations arrive in a future phase."
+                : "Choose time of use if your bill shows separate peak and off-peak readings."
+            }
             error={error("meteringMode")}
           >
             <Select value={values.meteringMode} onValueChange={(v) => set("meteringMode", v)}>
-              <SelectTrigger {...fieldA11y("meteringMode", error("meteringMode"), values.meteringMode === "time_of_use")} className="w-full">
+              <SelectTrigger {...fieldA11y("meteringMode", error("meteringMode"), true)} className="w-full">
                 <SelectValue placeholder="Select metering" />
               </SelectTrigger>
               <SelectContent>

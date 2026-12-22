@@ -29,8 +29,10 @@ Open http://localhost:3000 → **Sign in** → **Continue with demo account**
 - Dashboard: real connection counts and activity, plus clearly labelled illustrative consumption and bill figures
 - Electricity connections: create, view, edit, activate/deactivate and delete, with Zod validation, encrypted and masked reference numbers, and per-user isolation
 - Profile settings
-- Repository pattern with a JSON-file mock adapter (in-memory fallback)
-- Supabase config, 5 sequential migrations with RLS, and a reference seed (10 providers, no tariff rates)
+- Repository pattern with a JSON-file mock adapter (single process; in-memory mode for tests)
+- Connections with meters over time (one active meter; time-of-use is a meter property)
+- Supabase config, 6 sequential migrations with RLS enabled at table creation, and a reference seed (10 providers, no tariff rates)
+- Startup validation of configuration and secrets; reference numbers encrypted with a rotatable keyring
 - Vitest unit tests, a PostgreSQL migration and RLS verifier, and Playwright E2E tests
 
 ## Documentation
@@ -38,6 +40,8 @@ Open http://localhost:3000 → **Sign in** → **Continue with demo account**
 - [docs/setup.md](docs/setup.md): install, run, test, and create the database
 - [docs/architecture.md](docs/architecture.md): layers, folders and key decisions
 - [docs/database.md](docs/database.md): schema, RLS, migrations and the mock adapter
+- [docs/security.md](docs/security.md): secrets, reference-number encryption and key rotation
+- [docs/known-issues.md](docs/known-issues.md): deferred audit items and what needs a real Supabase project
 
 ## Scripts
 
