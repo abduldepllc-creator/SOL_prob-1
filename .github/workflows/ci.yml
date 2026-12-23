@@ -20,13 +20,14 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
+      # Also copies the self-hosted OCR/PDF assets into public/vendor (postinstall).
       - name: Install dependencies
         run: npm ci
 
@@ -46,3 +47,39 @@ jobs:
       # time, so the build needs none. CI never uses real or shared secrets.
       - name: Build
         run: npm run build
+
+  e2e:
+    name: End-to-end (desktop and mobile Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      # Throwaway secrets generated on this runner for this run only. The
+      # tests use the mock adapter in memory, with synthetic data only.
+      - name: Create a local environment file
+        run: npm run setup:env
+
+      - name: Run end-to-end tests
+        run: npm run test:e2e
+
+      - name: Keep traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-traces
+          path: test-results/
+          retention-days: 7

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { NEIGHBOUR, signIn } from "./helpers";
+import { chooseFile, NEIGHBOUR, signIn } from "./helpers";
 import { brokenPdf, buildTextPdf, syntheticBillLines } from "./synthetic-bill";
 
 /**
@@ -53,7 +53,7 @@ test("upload a synthetic PDF, review the values read from it, correct one and sa
   await page.goto("/bills/new");
   const v = visible(page);
   const pdf = buildTextPdf(syntheticBillLines(months().upload));
-  await page.getByTestId("bill-file-input").setInputFiles({
+  await chooseFile(page, "Choose file", {
     name: "synthetic-bill.pdf",
     mimeType: "application/pdf",
     buffer: pdf,
@@ -89,7 +89,7 @@ test("upload a synthetic PDF, review the values read from it, correct one and sa
   await signIn(otherPage, NEIGHBOUR);
   expect((await otherPage.request.get(href!)).status()).toBe(404);
   await otherPage.goto(billUrl);
-  await expect(otherPage.getByText(/not found/i).first()).toBeVisible();
+  await expect(otherPage.getByText("We couldn't find that page").first()).toBeVisible();
   await other.close();
 });
 
@@ -97,7 +97,7 @@ test("when a document cannot be read, the file is kept and the bill is entered m
   await signIn(page);
   await page.goto("/bills/new");
   const v = visible(page);
-  await page.getByTestId("bill-file-input").setInputFiles({
+  await chooseFile(page, "Choose file", {
     name: "damaged.pdf",
     mimeType: "application/pdf",
     buffer: brokenPdf(),
@@ -116,7 +116,7 @@ test("uploads are checked on the server: real file type, size and origin", async
   await signIn(page);
   await page.goto("/bills/new");
   // A text file named .jpg is refused by content, not by name.
-  await page.getByTestId("bill-file-input").setInputFiles({
+  await chooseFile(page, "Choose file", {
     name: "bill.jpg",
     mimeType: "image/jpeg",
     buffer: Buffer.from("definitely not an image"),

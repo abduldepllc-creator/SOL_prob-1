@@ -72,6 +72,11 @@ describe("supabase/migrations", () => {
       expect(createHash("sha256").update(content).digest("hex"), file).toBe(hash);
     }
   });
+
+  // Every migration must be listed above, so a new one cannot escape the check.
+  it("lists every migration file as frozen", () => {
+    expect(files.slice().sort()).toEqual(Object.keys(FROZEN_MIGRATIONS).sort());
+  });
 });
 
 const FROZEN_MIGRATIONS = {
@@ -81,4 +86,10 @@ const FROZEN_MIGRATIONS = {
   "20261223000400_electricity_connections.sql": "a1c4a9249307d2fb5e401a8f088b61dae1da97fd504aa8fc652c87327b7eb286",
   "20261223000500_row_level_security.sql": "5bd420083441db58f982bcdcf76167bedd7cb2fcb91b6b678ea0ee7adb3829e3",
   "20261223000600_meters.sql": "9c035294245153e087acca30f7d5757e7ce7d47e4dc5a14266e3a288c9968cd4",
+  "20261223000700_meter_readings.sql": "9078dc32b073ba0fe33b5597780b27a3fee688cecbb3e02be7ec775d75356f5b",
+  "20261223000800_bills.sql": "be1c9252c5514edcee5495396d107e5e62ab03d9ed6e35b7d3be44cdd17c8bd4",
+  "20261223000900_documents.sql": "3c307820ed973f8d153576ff0d23f83ae0f868743b88af9b91a0ecdf4625425f",
+  "20261223001000_ocr_extractions.sql": "5b1cac899547f8ae4788126fb00117af290498ce040179bafc2b4dd3c72c171e",
+  "20261223001100_meter_setting_corrections.sql": "933555dec95b10b8287a41d32dbc7e1f464fdcefc85464631d35aadd8ecc850b",
+  "20261223001200_storage.sql": "00dc84522db86e660121d83db51f8fda33becafca8b0a5f2d1df946117ebf97a",
 };

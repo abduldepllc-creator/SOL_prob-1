@@ -4,6 +4,17 @@ import { signIn } from "./helpers";
 
 /** Meter readings and the usage timeline, on the demo "Home" connection. */
 
+/**
+ * Desktop and mobile share one in-memory server, and a meter cannot have two
+ * readings at the same minute. Desktop reads 10 minutes in the past, mobile
+ * at the current minute, so the two runs never collide (mobile runs later).
+ */
+function readAtForProject(): string {
+  const offsetMinutes = test.info().project.name === "mobile-chromium" ? 0 : 10;
+  const karachi = Date.now() + 5 * 3_600_000 - offsetMinutes * 60_000; // Asia/Karachi is UTC+5, no DST
+  return new Date(karachi).toISOString().slice(0, 16);
+}
+
 test("submit a reading, resolve a lower-than-previous value, and correct it", async ({ page }) => {
   await signIn(page);
   await page.goto("/readings");
@@ -14,6 +25,7 @@ test("submit a reading, resolve a lower-than-previous value, and correct it", as
 
   const form = page.getByRole("form", { name: "Add reading" }).filter({ visible: true });
   const value = form.getByLabel("Meter reading (kWh)");
+  await form.getByLabel("Date and time of the reading").fill(readAtForProject());
 
   // Lower than the previous reading: normal saving is blocked and the user chooses what happened.
   await value.fill(String(latest - 100));

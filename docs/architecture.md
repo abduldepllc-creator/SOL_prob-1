@@ -9,17 +9,20 @@ UI (app/, components/, modules/*/components)
   │  server components read data · client components call server actions
   ▼
 Server actions (modules/*/actions.ts)       ← re-verify the session on every call
+  · route handlers (app/api/uploads, app/api/files/[id]) for raw file upload and download
   ▼
 Services (services/)                         ← validation, business rules, view models
   ▼
 Repository interfaces (data/repositories/)   ← typed, async, Result-returning, user-scoped
   ▼
 Adapter: data/mock/  (Phases 1–4)  ·  data/supabase/  (Phase 5)
+         data/storage/ FileStorage: mock (disk or memory) now · Supabase Storage in Phase 5
 ```
 
 Domain logic in `src/domain/` is pure TypeScript with no I/O. It covers money, decimals, reference
-numbers and meter registers, and it can be imported from anywhere, including client
-components and tests.
+numbers, meter registers, Asia/Karachi time, usage calculations, bill reconciliation, the bill
+text parsers, and file signatures/metadata stripping. It can be imported from anywhere,
+including client components and tests.
 
 ## Folder structure
 
@@ -29,19 +32,24 @@ src/
   components/
     ui/                   shadcn/ui primitives (Radix-based), themed with BijliWise tokens
     layout/               Sidebar, mobile nav, header, user menu, page header
-    dashboard/            Stat card, consumption chart, setup checklist, recent activity
-    feedback/             Empty / error / loading states, illustrative labels, coming soon
-    forms/                Accessible form field wrapper
+    dashboard/            Stat card, setup checklist, recent activity
+    charts/               UsageChart (Recharts): estimated usage, gaps shown as "no data", table view
+    feedback/             Empty / error / loading states, illustrative labels, coming soon, memory-mode notice
+    forms/                Accessible form field wrapper, unique field ids (useFieldIds), native select
     brand/                Logo
   modules/
     auth/                 Session helpers (server.ts), server actions, login + profile forms
     connections/          Server actions, labels, connection form / list / actions
-  services/               Auth, profile, connection, dashboard services + composition root
-    illustrative/         Clearly labelled demo content for the Phase 1 dashboard
-  domain/                 Pure types and functions (no I/O)
+    readings/             Reading actions, reading form + history, meter replace / correct forms
+    bills/                Bill actions, form model, bill form, new-bill flow (upload → read → review)
+      ocr/                Browser-only document reader (pdf.js text layer, Tesseract.js OCR)
+    documents/            Upload client, photo input, discard action
+  services/               Auth, profile, connection, reading, usage, bill, document, dashboard + composition root
+  domain/                 Pure types and functions (no I/O): shared/, connections/, readings/, bills/, files/
   data/
     repositories/         Interfaces every adapter implements
     mock/                 Mock adapter: JSON-file database, repositories, demo seed
+    storage/              FileStorage interface + mock implementation
     reference/            Provider + tariff-category reference data (mirrors seed.sql)
     supabase/             Placeholder for the Phase 5 adapter (README only)
     index.ts              getRepositories(): picks the adapter from DATA_ADAPTER
@@ -51,9 +59,11 @@ src/
     utils/                cn(), formatting
   config/                 Env (server-only), site, navigation, routes, i18n
   types/                  Result / AppError
-  proxy.ts                Optimistic redirect for signed-out users (Next 16 "proxy")
+  app/api/                uploads (POST) and files/[id] (GET): the only ways files go in or out
+  proxy.ts                Optimistic redirect for signed-out users (Next 16 "proxy"); skips /api and /vendor
 supabase/                 config.toml, migrations/, seed.sql
-scripts/                  setup-env, reset-mock-db, verify-migrations
+scripts/                  setup-env, reset-mock-db, verify-migrations, copy-ocr-assets
+public/vendor/            (gitignored) self-hosted OCR and PDF assets copied from node_modules
 tests/unit · tests/e2e    Vitest and Playwright
 ```
 
@@ -76,6 +86,14 @@ stays reserved for shadcn primitives.
 | **Validation shared by client and server** | The same Zod schema validates on the client for instant feedback and again in the service. The server is always authoritative. |
 | **Cache Components** (Next 16) | Session reads happen at request time behind `<Suspense>`. Page shells and navigation prerender, and session-dependent content streams in with skeleton fallbacks. `getCurrentUser()` calls `connection()` first, so nothing session-related is ever prerendered at build. |
 | **Proxy is not the security boundary** | `proxy.ts` only redirects requests that have no session cookie. Every page and server action verifies the session through `requireUser()`. |
+| **Readings are append-only** | A reading is never edited or deleted. A correction is a new reading that supersedes the old one, and both stay in the history. Only confirmed, non-superseded readings are used in calculations. Enforced in SQL and mirrored in the mock. |
+| **Usage is calculated, never stored** | `domain/readings/usage.ts` works out each interval between consecutive effective readings **of the same meter** (never across a replacement): units = register difference × multiplier, daily average over the exact elapsed time. Usage is spread evenly over the days of each interval and always labelled *Estimated*. Days not covered by any interval are **missing data**, shown as gaps, never as zero. The first reading of a meter is a baseline. |
+| **Meter settings lock** | Changing a meter's mode or multiplier after readings exist would re-price history silently, so it is blocked in the service and in SQL. A physical change is a replacement; a typo is a recorded correction with a warning and confirmation. |
+| **Asia/Karachi everywhere** | `domain/shared/time.ts` turns instants into Karachi dates (UTC+5, no daylight saving) for day, week and month boundaries, future-date checks and form defaults. |
+| **Bills are stored as entered** | Reconciliation (units vs readings × multiplier, charges vs total, due dates) produces neutral warnings only; saving is never blocked and the wording never says the provider made a mistake. |
+| **OCR runs in the browser** | Tesseract.js (English) and pdf.js are loaded only when a file is chosen, from `/vendor` (self-hosted, no CDN). PDFs use their text layer first and fall back to OCR of rendered pages. The recognised text stays in the browser's memory; only the reviewed values, per-field provenance and reading metadata are sent. A detected reference number is sent once for a fingerprint comparison and shown masked. If reading fails, the file is kept and the user types the values. |
+| **Per-provider parsers, none verified** | `domain/bills/ocr/layouts.ts` holds a generic layout and one config per provider. Every one has `testedOnRealSample: false` until it is checked against a real bill, and the review screen tells the user so. Only synthetic samples are in the repository. |
+| **Uploads through a route handler** | `POST /api/uploads` takes the raw body (not a Server Action), checks Origin and a custom header (CSRF), enforces 10 MB while streaming, checks the real file signature, strips photo metadata (including location) and stores the file under a random name. `GET /api/files/[id]` serves a file only to its owner (`private, no-store`, `nosniff`). |
 | **RTL-ready** | `config/i18n.ts` drives `<html lang dir>`. Components use logical utilities (`ps/pe/ms/me/start/end`), and shadcn components were generated with RTL support. |
 
 ## Authentication (Phase 1: mock)
@@ -98,13 +116,17 @@ See [database.md](database.md#mock-adapter) for details. In short:
 - Callers always get deep copies, never live records.
 - The demo seed is regenerated if the file is deleted (`npm run mock:reset`).
 - Every demo connection is named "(Demo)", and every reference number starts with `DEMO`.
+- Demo readings and bills cover several months, with a time-of-use meter, a meter replacement, a
+  corrected typo, a gap and an unusual week. Demo bill amounts are fixed example numbers, not
+  calculated from any tariff.
+- In memory mode the app shows a notice that changes are lost when the server restarts.
 
 ## Illustrative content
 
-Phase 1 has no readings, bills or tariff engine, so dashboard consumption and bill figures
-come from `services/illustrative/dashboard-illustration.ts`. This is a fixed example, typed
-`kind: "illustrative"`, and it is always rendered with the violet **Illustrative** badge and an
-explanatory notice. Violet with a dashed outline is reserved exclusively for demo content.
+The Phase 1 illustrative dashboard was removed in Phase 2: the dashboard now shows usage
+calculated from the user's readings, with a helpful empty state when there are none. Bill
+estimates and the budget are marked **Future feature**. The violet **Illustrative** badge
+remains reserved for demo content in later phases.
 
 ## Adding a feature in a later phase
 

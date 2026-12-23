@@ -20,3 +20,15 @@ export async function chooseOption(page: Page, label: string, option: string | R
   await page.getByLabel(label, { exact: true }).filter({ visible: true }).click();
   await page.getByRole("option", { name: option }).click();
 }
+
+/**
+ * Picks a file through the page's real file button. Retries the click until
+ * the chooser opens: a click before React has hydrated does nothing.
+ */
+export async function chooseFile(page: Page, buttonName: string, file: { name: string; mimeType: string; buffer: Buffer }) {
+  await expect(async () => {
+    const chooser = page.waitForEvent("filechooser", { timeout: 2_000 });
+    await page.getByRole("button", { name: buttonName, exact: true }).filter({ visible: true }).click();
+    await (await chooser).setFiles(file);
+  }).toPass({ timeout: 30_000 });
+}

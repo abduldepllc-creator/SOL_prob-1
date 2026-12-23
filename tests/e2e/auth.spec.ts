@@ -32,13 +32,13 @@ test("one-click demo login, then sign out", async ({ page }) => {
   await expect(page).toHaveURL(/\/login$/);
 });
 
-test("dashboard labels demonstration figures", async ({ page }) => {
+test("dashboard shows usage calculated from readings, labelled as estimated", async ({ page }) => {
   await signIn(page);
-  await expect(page.getByText("You're viewing demonstration figures")).toBeVisible();
-  await expect(page.getByText("Illustrative", { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Daily consumption" })).toBeVisible();
-  await expect(page.getByRole("img", { name: /Illustrative daily consumption/ })).toBeVisible();
-  await expect(page.getByText("Not an official bill.", { exact: false })).toBeVisible();
+  await expect(page.getByText(/Weekly usage/).first()).toBeVisible();
+  await expect(page.getByText("Estimated", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("img", { name: /Estimated weekly electricity usage/ }).first()).toBeVisible();
+  // Money estimates are not calculated in this phase and say so.
+  await expect(page.getByText("Future feature").first()).toBeVisible();
 });
 
 test("future destinations show a coming-soon state", async ({ page }) => {

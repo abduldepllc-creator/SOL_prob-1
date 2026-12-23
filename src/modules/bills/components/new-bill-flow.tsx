@@ -172,6 +172,8 @@ export function NewBillFlow({
                 accept={BILL_ACCEPT}
                 className="sr-only"
                 id={fid("bill-file")}
+                tabIndex={-1}
+                aria-hidden="true"
                 data-testid="bill-file-input"
                 onChange={(e) => handleFile(e.target.files?.[0])}
               />

@@ -16,14 +16,21 @@ All schema changes live in `supabase/migrations/` and are applied in filename or
 | `20261223000400_electricity_connections.sql` | `meter_type` and `connection_status` enums; `electricity_connections`; owner-change guard |
 | `20261223000500_row_level_security.sql` | Minimal privileges and RLS policies for the tables above |
 | `20261223000600_meters.sql` | `metering_mode` enum; `meters` with its own RLS, grants and policies; one-active-meter index; "connection needs a meter" check |
+| `20261223000700_meter_readings.sql` | `meter_readings` and `reading_register_values` (append-only); insert checks; meter settings lock |
+| `20261223000800_bills.sql` | `bills`, `bill_register_readings`, `bill_line_items` |
+| `20261223000900_documents.sql` | `documents` (uploaded bills and meter photos; metadata only, files live in Storage) |
+| `20261223001000_ocr_extractions.sql` | `ocr_extractions` (how a bill was read; **no text column**) |
+| `20261223001100_meter_setting_corrections.sql` | `meter_setting_corrections` (recorded corrections of mode/multiplier); `replace_meter()` |
+| `20261223001200_storage.sql` | Private `bijliwise-documents` bucket and its owner-only policies |
 
 Rules:
 
 - Name files `YYYYMMDDHHMMSS_snake_case.sql`. Timestamps must be unique and increasing. A unit test enforces this.
-- **The migrations above are frozen.** They were edited once, with approval, before they were
-  ever applied to a Supabase project (Phase 1 corrections). From then on, every schema change
-  goes in a **new** migration file. A unit test stores a hash of each frozen file and fails if
-  one changes.
+- **The migrations above are frozen.** 0100–0600 were edited once, with approval, before they
+  were ever applied to a Supabase project (Phase 1 corrections); 0700–1200 were frozen when
+  Phase 2 was committed. Every schema change goes in a **new** migration file. A unit test
+  stores a hash of each frozen file and fails if one changes, and fails if a migration file is
+  missing from its list, so a new migration must be added there when it is committed.
 - **Lock every table down in the migration that creates it**: directly after `create table`,
   run `alter table … enable row level security;` and `revoke all on … from anon, authenticated;`.
   Supabase grants ALL on new `public` tables to `anon` and `authenticated` by default. Without
@@ -36,9 +43,19 @@ Rules:
 
 ```
 auth.users 1──1 profiles 1──* electricity_connections 1──* meters (at most one active)
-                                     │  *──1 providers
-                                     └─ *──1 tariff_categories
+                                     │  *──1 providers          │  1──* meter_readings 1──* reading_register_values
+                                     │  *──1 tariff_categories  │  1──* meter_setting_corrections
+                                     │
+                                     ├─ 1──* bills 1──* bill_register_readings
+                                     │          ├─ 1──* bill_line_items
+                                     │          └─ 1──0..1 ocr_extractions
+                                     └─ 1──* documents ─ 0..1 bill or 0..1 meter_reading
+                                                     └─ file in Storage bucket bijliwise-documents
 ```
+
+Every user-owned child table carries `user_id` and points at its parent with a **composite
+FK that includes `user_id`** (for example `(connection_id, user_id) → electricity_connections
+(id, user_id)`), so no row can link to another user's record even with a guessed id.
 
 ### `profiles`
 | Column | Type | Notes |
@@ -113,8 +130,109 @@ time but **at most one active meter** (`removed_at is null`).
 - Replacing a meter means setting `removed_at` on the old meter and inserting the new one.
   Meters are never deleted on their own; they go with their connection.
 - Each metering mode maps to registers (`standard → total`, `time_of_use → peak + off_peak`).
-  Meter readings (a later phase) will reference `(meter_id, connection_id)` (unique key
+  Meter readings reference `(meter_id, connection_id)` (unique key
   `meters_id_connection_unique`) and store one value per register.
+- **Settings lock** (0700): once a meter has readings, trigger
+  `meters_lock_settings_with_readings` rejects direct changes to `metering_mode` and
+  `multiplier`. Changing them would silently re-price every past interval. A physical change
+  goes through `replace_meter()`; a setting that was entered wrongly goes through
+  `meter_setting_corrections` (below), which records it.
+
+### `meter_readings` and `reading_register_values` (0700)
+The user's own readings, separate from the readings printed on bills.
+
+| Column | Notes |
+|---|---|
+| id, user_id, connection_id, meter_id | composite FKs `(meter_id, connection_id) → meters`, `(connection_id, user_id) → electricity_connections`; cascade |
+| read_at | timestamptz; not in the future; within the meter's install/removal dates (Asia/Karachi days) |
+| kind | `regular`, `opening` (new meter), `closing` (old meter) |
+| source | `manual_entry`, `meter_replacement`, `correction` |
+| status | `confirmed`, `unconfirmed` (kept but not used in calculations) |
+| supersedes_id | a correction points at the reading it replaces (same meter); each reading can be superseded once; requires `source = correction` and a `correction_reason` |
+| notes, created_at | |
+
+`reading_register_values`: `(reading_id, register)` primary key, `value numeric(12,2) ≥ 0`,
+`rolled_over` and `dial_digits` (4–9, required when rolled over).
+
+Rules enforced in SQL:
+
+- **Append-only.** Clients have no UPDATE or DELETE privilege. A trigger also rejects UPDATE,
+  and allows DELETE only when it comes from a cascade (`pg_trigger_depth() > 1`), so deleting a
+  connection or an account still removes everything.
+- No two current (non-superseded) readings of a meter at the same instant. The insert trigger
+  locks the meter row (`FOR UPDATE`) so the check cannot race. A correction may reuse the time
+  of the reading it supersedes.
+- Register values can only be inserted in the same transaction as their reading, and a
+  deferred constraint trigger checks at commit that the registers match the meter's metering
+  mode (total, or peak + off-peak).
+- Comparisons with the previous and next reading (lower values, rollover, unusual jumps) are
+  done in the service, because they need a choice from the user; they are warnings or prompts,
+  not constraints.
+
+### `meter_setting_corrections` (1100)
+A record of a corrected `metering_mode` or `multiplier`: `setting`, `old_value` (filled by a
+BEFORE trigger from the meter), `new_value`, `reason`, `created_at`. An AFTER trigger applies the
+new value to the meter (the settings lock allows it because it runs at trigger depth 2).
+Append-only like readings.
+
+### `replace_meter(...)` (1100)
+`SECURITY INVOKER`, so RLS applies as the calling user. In one transaction it inserts the old
+meter's closing reading, sets its `removed_at`, inserts the new meter and its opening reading.
+This satisfies the one-active-meter index without a moment with two active meters. EXECUTE is
+revoked from `public` and `anon` and granted to `authenticated` only.
+
+### `bills`, `bill_register_readings`, `bill_line_items` (0800)
+| Column | Notes |
+|---|---|
+| billing_month | `date`, must be the first day of the month; **unique per connection** |
+| issue_date, reading_date, due_date | optional dates |
+| units_billed | `numeric(12,2)` |
+| amount_payable_paisa, amount_after_due_date_paisa | `bigint` paisa (integer money) |
+| tariff_category_id | optional → `tariff_categories` |
+| entry_method | `manual` or `document` |
+| field_sources | jsonb object, at most 1 KB; every value is `extracted`, `corrected` or `manual` (keys are checked by the app) |
+
+`bill_register_readings` holds the previous/current reading per register as printed on the bill.
+`bill_line_items` holds `type` (energy, fixed charges, FPA, quarterly adjustment, taxes,
+arrears, credit, other), `label` and a **signed** `amount_paisa`. A trigger forbids moving a bill
+to another connection or owner. Consistency checks (units vs readings, charges vs total) are
+warnings in the app, never constraints: a bill is always saved as the user entered it.
+
+### `documents` (0900)
+Metadata for an uploaded file: `kind` (`bill`, `meter_photo`), `mime_type`, `byte_size`,
+`storage_path` and an optional `bill_id` or `reading_id` (never both).
+
+- `storage_path` must be `<user_id>/<uuid>.<ext>` with the owner's own id as the folder (CHECK).
+- Composite FKs tie the bill or reading to the **same user and connection**; deleting the bill,
+  reading or connection deletes the row (cascade).
+- Once attached, a document cannot be moved to another bill or reading (trigger).
+- **The file itself is not deleted by the database.** The app deletes stored files after the
+  record is gone, and removes uploads never attached to anything after 24 hours (see the sweep
+  in known-issues).
+
+### `ocr_extractions` (1000)
+One row per bill read from a document: `engine` (`pdf_text`, `tesseract`), `parser_id`,
+`parser_tested_on_real_sample`, `page_count`, `duration_ms`, `field_confidence` (jsonb of numbers
+0–1, at most 1 KB) and `reference_check` (`match`, `mismatch`, `not_detected`).
+**There is no column for the recognised text** and no column for the detected reference number;
+the app never sends either to the server for storage. The document FK uses
+`on delete set null (document_id)` so removing the file keeps the record of how the bill was read.
+
+## Storage (1200)
+
+Bucket `bijliwise-documents`: **private**, `file_size_limit` 10 MB, `allowed_mime_types`
+`image/jpeg`, `image/png`, `image/webp`, `application/pdf`.
+
+| Policy | Who |
+|---|---|
+| SELECT | `authenticated`, only objects whose first folder is their own `auth.uid()` |
+| DELETE | same |
+| INSERT / UPDATE | **none for clients** |
+
+Uploads go only through the app's server route (`POST /api/uploads`), which checks size and the
+real file signature and strips photo metadata before storing. In Phase 5 that route will write
+with a server-only credential. Files are served only through `GET /api/files/[id]`, which checks
+ownership. Signed URLs are not used.
 
 ## Row Level Security and privileges
 
@@ -123,11 +241,20 @@ time but **at most one active meter** (`removed_at is null`).
 | providers, tariff_categories | SELECT | SELECT |
 | profiles | — | SELECT own row; UPDATE own row, columns `full_name`, `phone` only |
 | electricity_connections | — | SELECT / INSERT / UPDATE / DELETE own rows (`user_id = auth.uid()`) |
-| meters | — | SELECT own; INSERT own (columns listed in 0600, not `id`/timestamps); UPDATE `serial_number`, `metering_mode`, `multiplier`, `installed_at`, `removed_at`; no DELETE |
+| meters | — | SELECT own; INSERT own (columns listed in 0600, not `id`/timestamps); UPDATE `serial_number`, `metering_mode`, `multiplier`, `installed_at`, `removed_at` (mode and multiplier locked once readings exist); no DELETE |
+| meter_readings, reading_register_values | — | SELECT own; INSERT own (listed columns); **no UPDATE, no DELETE** (append-only) |
+| meter_setting_corrections | — | SELECT own; INSERT own (`old_value` is filled by the trigger); no UPDATE/DELETE |
+| bills | — | SELECT / DELETE own; INSERT and UPDATE own, listed columns only (not `user_id`, `connection_id` on update) |
+| bill_register_readings, bill_line_items | — | SELECT / INSERT / DELETE own (an edit replaces the rows) |
+| documents | — | SELECT / INSERT / DELETE own; UPDATE `bill_id`, `reading_id` only (attach once) |
+| ocr_extractions | — | SELECT / INSERT own |
+| function `replace_meter` | — | EXECUTE (SECURITY INVOKER) |
+| storage.objects in `bijliwise-documents` | — | SELECT / DELETE objects in their own folder; no INSERT/UPDATE |
 
 - Policies use `(select auth.uid())`, so the function is evaluated once per statement.
 - `service_role` (server-only) bypasses RLS and is reserved for admin tasks such as account deletion.
-- Deleting an `auth.users` row cascades to the profile, all connections and all meters.
+- Deleting an `auth.users` row cascades to the profile, all connections, meters, readings, corrections,
+  bills and document rows. Stored files are removed by the app (see Storage).
 - Clients can still write connection rows directly. Moving those writes behind the server or an
   RPC is scheduled for Phase 5 (see [known-issues.md](known-issues.md)).
 
@@ -162,7 +289,13 @@ function in `public` is granted to `anon`, `authenticated` and `service_role`. I
      attachment, no direct delete, no forged timestamps;
    - profile column grants;
    - anonymous access;
-   - the cascade delete.
+   - Phase 2: append-only readings (no update/delete, cascade still works), duplicate times,
+     future and out-of-range dates, register/mode mismatch, values added later, cross-user
+     readings and corrections, the meter settings lock, recorded corrections, atomic
+     `replace_meter`, one bill per month, cross-user bills/line items/documents/extractions,
+     storage path checks, document reattachment, the OCR metadata limits (no text column), and
+     the storage bucket and its owner-only policies (on a stand-in `storage` schema);
+   - the cascade delete of a whole account, including every Phase 2 table.
 
 It complements, but does not replace, `supabase db reset` on the real local stack. For what
 only a real Supabase project can confirm, see [known-issues.md](known-issues.md).
@@ -183,9 +316,12 @@ See [setup.md](setup.md#3-supabase-database-optional-in-phases-14).
 | Owner-change triggers | Patches can never change `id`, `userId` or `createdAt`. |
 | Connection + first meter in one transaction | `connections.create` writes both in one mock transaction. |
 | One active meter | Edits correct the active meter in place; no second active meter is created. |
-| Meter cascade | Deleting a connection deletes its meters. |
+| Meter cascade | Deleting a connection deletes its meters, readings, corrections, bills and documents (and then their files). |
+| Append-only readings, duplicate times, settings lock, one bill per month | Same checks in `mock-reading-repository.ts` / `mock-bill-repository.ts`, with the same error codes the services map from SQL. |
+| `replace_meter` | One mock transaction: closing reading, old meter removed, new meter, opening reading. |
+| Storage bucket | `MockFileStorage`: files under `MOCK_UPLOADS_DIR` (default `.data/uploads`, gitignored), or in memory with `MOCK_DB_PERSISTENCE=memory`. Paths are validated strictly. |
 | `updated_at` trigger | Set on every update. |
-| Transactions | A callback runs on a deep copy and is committed only after it has been written to disk. |
+| Transactions | A callback runs on a deep copy and is committed only after it has been written to disk. A callback that returns an error result is rolled back. |
 
 Storage and failure behaviour:
 
@@ -203,17 +339,15 @@ Storage and failure behaviour:
 - A failed write rejects, rolls back, and reaches the user as an `UNAVAILABLE` error. It is never
   reported as success, and the database never silently switches to memory.
 - A corrupt, unreadable or outdated file (for example after a mock schema change) is **never
-  overwritten or re-seeded**. Startup fails with instructions. `npm run mock:reset` (with the dev
+  overwritten or re-seeded**. Startup fails with instructions. Phase 2 raised the mock schema
+  version to 3 (new collections for readings, bills, documents, OCR metadata and corrections), so
+  a Phase 1 file is refused until it is reset. `npm run mock:reset` (with the dev
   server stopped) deletes the file and any leftover temp files, so fresh demo data is seeded on
   the next start.
 
 ## Planned tables (later phases)
 
-These will each arrive as new migrations, with `user_id` and composite FKs to
-`electricity_connections (id, user_id)` (or `meters (id, connection_id)`) where they are
-user-owned:
-
-bills, bill_line_items, meter_readings (one value per register per meter), tariff_versions
-(effective-date ranges protected by a `btree_gist` exclusion constraint), tariff_slabs,
-tariff_charges, budgets, usage_forecasts (record `tariff_version_id`), alerts, appliances,
-documents and ocr_extractions (private Storage bucket, short-lived signed URLs).
+These will each arrive as new migrations, with `user_id` and composite FKs where they are
+user-owned: tariff_versions (effective-date ranges protected by a `btree_gist` exclusion
+constraint), tariff_slabs, tariff_charges, budgets, usage_forecasts (record
+`tariff_version_id`), alerts, appliances.

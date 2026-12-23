@@ -12,6 +12,12 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Third-party OCR/PDF assets copied from node_modules (scripts/copy-ocr-assets.mjs).
+    "public/vendor/**",
+    // Local data, test output.
+    ".data/**",
+    "test-results/**",
+    "playwright-report/**",
   ]),
 ]);
 

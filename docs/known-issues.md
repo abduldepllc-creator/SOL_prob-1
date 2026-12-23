@@ -1,7 +1,7 @@
 # Known issues and deferred items
 
-These findings come from the Phase 1 security and architecture audit. They were deliberately
-**not** fixed in the Phase 1 corrections. Each one has a target phase. The corrected items (C1,
+The first sections come from the Phase 1 security and architecture audit; they were deliberately
+**not** fixed in the Phase 1 corrections. Phase 2 items are listed further down. Each one has a target phase. The corrected items (C1,
 I1, I2, I4, I5, I7, M1, M4, M7 and part of I6) are covered by regression tests and described in
 [database.md](database.md) and [security.md](security.md).
 
@@ -13,6 +13,8 @@ I1, I2, I4, I5, I7, M1, M4, M7 and part of I6) are covered by regression tests a
 | M2 | Session cookie has no `__Host-` prefix. | Revisit with the Supabase Auth cookie configuration. |
 | M3 | No rate limiting or lockout on sign-in. | Supabase Auth rate limits, plus app-level limits on server actions. |
 | I6 (rest) | **Clients can write `electricity_connections` directly** through the API, so an owner could store a value that bypasses the app's encryption (the stricter CHECK now rejects plaintext and malformed payloads, but cannot prove a payload is genuine). | Remove INSERT/UPDATE on `electricity_connections` (and `meters`) from `authenticated`; route writes through the server or a single RPC, which also creates the first meter in the same transaction. |
+| P2-1 | **Clients can also write the Phase 2 tables directly** (readings, bills, documents, OCR metadata) within RLS. They can only touch their own rows, readings stay append-only, and every cross-user link is blocked by composite FKs, but values bypass the app's validation (for example `field_sources` keys, or an `ocr_extractions` row claiming a parser was tested). | Same as I6: decide per table in Phase 5 whether writes go only through the server. |
+| P2-2 | **Storage uploads need a server credential.** The bucket deliberately has no client INSERT policy; the Phase 5 upload route must write with a server-only key and keep all current checks. | Phase 5 Supabase Storage adapter. |
 
 Already done for I6: `profiles` UPDATE is limited to `full_name` and `phone`; `meters` INSERT and
 UPDATE are column-limited; the ciphertext and fingerprint CHECKs are exact.
@@ -27,9 +29,22 @@ UPDATE are column-limited; the ciphertext and fingerprint CHECKs are exact.
 | M9 | If the signup trigger fails, a user has no profile and the app offers no way to create one. |
 | M10 | Fingerprint plus last four characters would allow brute-forcing a reference number (about 10¹⁰ guesses) if the hash key leaked. The hash key must be protected as strictly as the encryption key. |
 | M11 | Demo credentials are shown whenever the mock adapter is active. This is intended for development; production refuses the mock adapter. |
-| M12 | E2E tests run on the public development keys, because the Playwright web server sets no secrets. |
-| Meters | Meter installation ranges may overlap when dates are missing (`installed_at` is nullable). Add an exclusion constraint once readings depend on dates. |
-| Meters | The connection form corrects the active meter in place. Once readings exist, changing a meter's metering mode should be blocked in favour of a "replace meter" flow. |
+| M12 | Locally, E2E tests use the public development keys unless `.env.local` exists, because the Playwright web server sets no secrets. CI now generates throwaway keys first. |
+| Meters | Meter installation ranges may overlap when dates are missing (`installed_at` is nullable). Readings are checked against each meter's own dates, but an exclusion constraint across meters is still to do. |
+
+Resolved in Phase 2: once a meter has readings, its metering mode and multiplier are locked (service and SQL); a physical change uses **Replace meter** and a wrong value uses the recorded **Correct meter settings** flow.
+
+## Phase 2 limitations
+
+| Id | Item |
+|---|---|
+| P2-3 | **No bill layout is verified on a real bill.** Every parser (generic, nine DISCOs, K-Electric) has `testedOnRealSample: false` and was built from synthetic text only; the review screen says so and every value must be checked. Mark a layout as tested only after checking it against a real bill (which must not be committed). |
+| P2-4 | OCR is English only and runs on the user's device; the first run downloads about 3 MB of language data from this app and can be slow on older phones. Photos taken at an angle or in poor light are often not readable; the app then falls back to manual entry and keeps the file. |
+| P2-5 | Readings cannot be deleted one by one (append-only by design). A wrong reading is fixed by a correction; it disappears only with its connection or account. |
+| P2-6 | Field provenance on a **new** bill (`extracted` / `corrected` / `manual`) is worked out in the browser and sent with the values; the server only accepts the three allowed values. On **edit**, the server works provenance out itself. |
+| P2-7 | Uploads never attached to a bill or reading are removed after 24 hours, but the sweep runs only when the server starts. A scheduled job is needed for long-running deployments (Phase 5). |
+| P2-8 | If deleting a stored file fails after its record was deleted, the file stays until the next startup sweep, which also removes files no record points to (a warning is logged; nothing is shown to the user). On Supabase this needs a scheduled job (Phase 5). |
+| P2-9 | Rendering a PDF for review shows at most 2 pages and reads text from at most 4. |
 
 ## Needs a real Supabase environment to confirm
 
@@ -44,4 +59,9 @@ cannot prove the following:
 - That `pgcrypto` and `btree_gist` install into the `extensions` schema.
 - That the deferred constraint trigger (connection requires an active meter) works through the
   Phase 5 RPC.
-- Storage bucket policies (future phases).
+- The `bijliwise-documents` bucket and its policies on real Supabase Storage. `db:verify` checks
+  them against a stand-in `storage` schema (tables, `storage.foldername()`, RLS), not the real
+  Storage API, its size and MIME enforcement, or uploads.
+- That `replace_meter()` and the reading/correction triggers behave the same when called through
+  PostgREST with a real user JWT.
+- That cascades from `auth.users` remove every Phase 2 row on a real project (checked in PGlite).
