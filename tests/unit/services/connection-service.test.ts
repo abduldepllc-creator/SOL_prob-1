@@ -179,3 +179,59 @@ describe("dashboard service", () => {
     expect(fresh).toMatchObject({ hasUsage: false, lastReadingAt: null, last30: { units: null, dailyAverage: null } });
   });
 });
+
+describe("connection tariff details (Phase 3)", () => {
+  const RESIDENTIAL = "c1000000-0000-4000-8000-000000000001";
+  const residential = { ...validInput, tariffCategoryId: RESIDENTIAL, referenceNumber: "05 12345 6789099 U" };
+  let clock = "2026-12-24T10:00:00.000Z";
+  function setupWithClock() {
+    const ctx = createTestContext();
+    const service = createConnectionService({ repos: ctx.repos, protector: ctx.protector, now: () => clock });
+    return { ...ctx, service };
+  }
+
+  it("records the residential status the user confirms, with the time of confirmation", async () => {
+    const { service } = setupWithClock();
+    clock = "2026-12-24T10:00:00.000Z";
+    const created = await service.create(demo.id, { ...residential, residentialStatus: "protected", isPrepaid: "no", hasNetMetering: "no" });
+    if (!created.ok) throw new Error(JSON.stringify(created.error));
+    expect(created.value).toMatchObject({ residentialStatus: "protected", residentialStatusConfirmedAt: clock, isPrepaid: false, hasNetMetering: false });
+
+    // Saving again without changing it keeps the original confirmation time.
+    clock = "2026-12-25T10:00:00.000Z";
+    const same = await service.update(demo.id, created.value.id, { ...residential, referenceNumber: "", residentialStatus: "protected" });
+    expect(same.ok && same.value.residentialStatusConfirmedAt).toBe("2026-12-24T10:00:00.000Z");
+
+    // Changing it records a new confirmation; clearing it removes both.
+    const changed = await service.update(demo.id, created.value.id, { ...residential, referenceNumber: "", residentialStatus: "unprotected" });
+    expect(changed.ok && changed.value).toMatchObject({ residentialStatus: "unprotected", residentialStatusConfirmedAt: clock });
+    const cleared = await service.update(demo.id, created.value.id, { ...residential, referenceNumber: "", residentialStatus: "" });
+    expect(cleared.ok && cleared.value).toMatchObject({ residentialStatus: null, residentialStatusConfirmedAt: null });
+  });
+
+  it("does not decide the status: a new connection starts as not confirmed", async () => {
+    const { service } = setupWithClock();
+    const created = await service.create(demo.id, residential);
+    expect(created.ok && created.value).toMatchObject({ residentialStatus: null, residentialStatusHint: null, isPrepaid: false, hasNetMetering: false });
+  });
+
+  it("ignores a residential status on a non-residential connection", async () => {
+    const { service } = setupWithClock();
+    const created = await service.create(demo.id, { ...validInput, residentialStatus: "lifeline", isPrepaid: "yes", hasNetMetering: "yes" });
+    expect(created.ok && created.value).toMatchObject({ residentialStatus: null, isPrepaid: true, hasNetMetering: true });
+  });
+
+  it("rejects an unknown status", async () => {
+    const { service } = setupWithClock();
+    const created = await service.create(demo.id, { ...residential, residentialStatus: "subsidised" });
+    expect(!created.ok && created.error.fieldErrors?.residentialStatus).toBeTruthy();
+  });
+
+  it("cannot put a NEW connection on a retired residential sub-category", async () => {
+    const { service } = setupWithClock();
+    for (const id of ["c1000000-0000-4000-8000-000000000002", "c1000000-0000-4000-8000-000000000003", "c1000000-0000-4000-8000-000000000004"]) {
+      const created = await service.create(demo.id, { ...residential, tariffCategoryId: id });
+      expect(!created.ok && created.error.fieldErrors?.tariffCategoryId).toBeTruthy();
+    }
+  });
+});

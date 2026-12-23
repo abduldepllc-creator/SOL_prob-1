@@ -200,13 +200,22 @@ describe("mock database failure handling (audit I5)", () => {
     expect(readFileSync(filePath, "utf8")).toBe(old);
   });
 
-  it("refuses a Phase 1 (schema version 2) file: Phase 2 needs npm run mock:reset", async () => {
+  it("refuses an older (schema version 2) file: it needs npm run mock:reset", async () => {
     const filePath = tempFile();
     await fileDb(filePath).read(() => null);
     const phase1 = JSON.stringify({ ...emptyState(), schemaVersion: 2, readings: undefined, bills: undefined });
     writeFileSync(filePath, phase1);
-    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 2, expected 3[\s\S]*mock:reset/);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 2, expected 4[\s\S]*mock:reset/);
     expect(readFileSync(filePath, "utf8")).toBe(phase1);
+  });
+
+  it("refuses a Phase 2 (schema version 3) file: Phase 3 added connection and bill fields", async () => {
+    const filePath = tempFile();
+    await fileDb(filePath).read(() => null);
+    const phase2 = JSON.stringify({ ...emptyState(), schemaVersion: 3 });
+    writeFileSync(filePath, phase2);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 3, expected 4[\s\S]*mock:reset/);
+    expect(readFileSync(filePath, "utf8")).toBe(phase2);
   });
 
   it("detects another process writing the same file instead of overwriting it (single-process only)", async () => {

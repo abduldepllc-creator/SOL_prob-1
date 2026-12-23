@@ -22,7 +22,9 @@ describe("supabase/seed.sql matches the mock reference data", () => {
   });
 
   it("contains no tariff rates or user data", () => {
-    expect(seed).not.toMatch(/insert into public\.(tariff_versions|tariff_slabs|electricity_connections|meters|profiles)/i);
+    expect(seed).not.toMatch(
+      /insert into public\.(tariff_sources|tariff_versions|tariff_charges|tariff_adjustments|tariff_adjustment_providers|tax_rules|tax_rule_provider_exclusions|tariff_slabs|electricity_connections|meters|profiles)/i,
+    );
   });
 
   // Audit I7: time-of-use is the meter's metering mode, never a tariff category.
@@ -63,6 +65,15 @@ describe("supabase/migrations", () => {
     expect(tables).toBeGreaterThan(0);
   });
 
+  // Phase 3: real rates are NOT approved yet, so no migration may load tariff
+  // rows. Change this deliberately, in the change that adds the approved rates.
+  it("load no tariff rates", () => {
+    for (const file of files) {
+      const sql = readFileSync(join(dir, file), "utf8");
+      expect(sql, file).not.toMatch(/insert into public\.(tariff_sources|tariff_versions|tariff_charges|tariff_adjustments|tariff_adjustment_providers|tax_rules|tax_rule_provider_exclusions)\b/i);
+    }
+  });
+
   // These migrations are frozen: any later schema change needs a NEW file.
   // If this test fails, revert the edit and add a migration instead.
   it("are not edited after being frozen", () => {
@@ -92,4 +103,8 @@ const FROZEN_MIGRATIONS = {
   "20261223001000_ocr_extractions.sql": "5b1cac899547f8ae4788126fb00117af290498ce040179bafc2b4dd3c72c171e",
   "20261223001100_meter_setting_corrections.sql": "933555dec95b10b8287a41d32dbc7e1f464fdcefc85464631d35aadd8ecc850b",
   "20261223001200_storage.sql": "00dc84522db86e660121d83db51f8fda33becafca8b0a5f2d1df946117ebf97a",
+  // Phase 3
+  "20261224000100_meter_periods_no_overlap.sql": "4be25712baf8577f819f28fdbf295835f98c83c93078083bab07badd2e187786",
+  "20261224000200_reference_data_and_tariff_status.sql": "186d0c6e79d3ef7a1953b4aaff58c3d1aa3a1e5cbb9ab3d937a70482cf2b602d",
+  "20261224000300_tariff_reference.sql": "e79601f0d8484b1df0bbec4cbab0f74bb4438ea567ea5f131618c4dc937b8dcb",
 };

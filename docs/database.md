@@ -22,13 +22,16 @@ All schema changes live in `supabase/migrations/` and are applied in filename or
 | `20261223001000_ocr_extractions.sql` | `ocr_extractions` (how a bill was read; **no text column**) |
 | `20261223001100_meter_setting_corrections.sql` | `meter_setting_corrections` (recorded corrections of mode/multiplier); `replace_meter()` |
 | `20261223001200_storage.sql` | Private `bijliwise-documents` bucket and its owner-only policies |
+| `20261224000100_meter_periods_no_overlap.sql` | Exclusion constraint `meters_no_overlapping_periods`: a connection's meters cover non-overlapping `[installed_at, removed_at)` ranges (null = unbounded) |
+| `20261224000200_reference_data_and_tariff_status.sql` | Providers (adds TESCO, HAZECO) and categories delivered by migration; retires the three residential sub-categories; `residential_status` enum and connection columns (`residential_status`, `residential_status_confirmed_at`, `residential_status_hint`, `is_prepaid`, `has_net_metering`); `bills.mdi_kw` |
+| `20261224000300_tariff_reference.sql` | Tariff reference tables (**structure only, no rates**): `tariff_sources`, `tariff_versions`, `tariff_charges`, `tariff_adjustments`, `tariff_adjustment_providers`, `tax_rules`, `tax_rule_provider_exclusions`; approved-only RLS; freeze triggers |
 
 Rules:
 
 - Name files `YYYYMMDDHHMMSS_snake_case.sql`. Timestamps must be unique and increasing. A unit test enforces this.
 - **The migrations above are frozen.** 0100–0600 were edited once, with approval, before they
   were ever applied to a Supabase project (Phase 1 corrections); 0700–1200 were frozen when
-  Phase 2 was committed. Every schema change goes in a **new** migration file. A unit test
+  Phase 2 was committed; the three `20261224…` files were frozen when Phase 3 Part B was committed. Every schema change goes in a **new** migration file. A unit test
   stores a hash of each frozen file and fails if one changes, and fails if a migration file is
   missing from its list, so a new migration must be added there when it is committed.
 - **Lock every table down in the migration that creates it**: directly after `create table`,
@@ -75,6 +78,48 @@ A tariff category is the **billing class** only (residential, commercial and so 
 says how a meter records consumption. Time-of-use belongs to the meter (`meters.metering_mode`),
 so there is no "Time of Use" category. ID `c1000000-…-000000000005` (formerly `RESIDENTIAL_TOU`)
 is retired and must not be reused.
+
+Since migration 0014 these rows are delivered by a **migration** (`on conflict do nothing`), because
+`seed.sql` does not run in production; the seed keeps the same rows for local use. There are 12
+providers (TESCO and HAZECO added; DESCO deliberately not). `RESIDENTIAL_PROTECTED`,
+`RESIDENTIAL_NON_PROTECTED` and `RESIDENTIAL_LIFELINE` are **retired** (`is_active = false`, rows
+kept so bills printed with them keep their value). Protected / unprotected / lifeline is a status
+that can change, so it is stored per connection instead (below). Migration 0014 moved any connection
+on a retired sub-category to `RESIDENTIAL` and kept the old value only in `residential_status_hint`.
+
+### Connection tariff details (0014)
+- `residential_status` (`lifeline` / `protected` / `unprotected`): what the **user confirms from
+  their bill**. The app never derives it, even though the definition is now sourced (S.R.O.
+  46(I)/2026 Annex-V). `residential_status_confirmed_at` is set exactly when it is set (CHECK).
+- `residential_status_hint`: unconfirmed value carried over from a retired sub-category. Never
+  used for estimates; cleared when the user confirms a status.
+- `is_prepaid`, `has_net_metering`: user-declared. Either one means no estimate.
+- `bills.mdi_kw`: maximum demand printed on time-of-use bills (owner-writable column grant).
+  Sanctioned load and supply phase reuse the existing `sanctioned_load_kw` and `meter_type`.
+
+### Tariff reference tables (0015)
+Shared reference data: `authenticated` may SELECT, nobody but the service role writes, `anon` has
+nothing. **Row level security shows users approved rows only**, so a draft or withdrawn tariff can
+never reach an estimate made with a user's credentials (the estimate service and engine also skip
+anything not approved).
+
+| Table | Holds |
+|---|---|
+| `tariff_sources` | Title, `https` URL, issuer, notification number and date, date checked |
+| `tariff_versions` | One notified tariff for one provider and category: `[effective_from, effective_to)`, `effective_from_basis` (`stated` / `derived`), minimum charges, `status` (`draft` / `approved` / `withdrawn`), `approved_at`, `approved_by` |
+| `tariff_charges` | Per slab: `rate_class` (`lifeline`, `protected`, `unprotected`, `time_of_use`), register, `slab_method` (`whole_slab` / `telescopic`), unit range, energy rate (Rs/kWh), fixed charge and `fixed_charge_basis` (`none`, `per_connection_month`, `per_kw_sanctioned`, `per_kw_billing_demand` with `billing_demand_share`), source page |
+| `tariff_adjustments` (+ `tariff_adjustment_providers`) | FCA/FFCA and QTA: Rs/kWh (may be negative), billing months, exemptions, providers |
+| `tax_rules` (+ `tax_rule_provider_exclusions`) | Per tax/duty/fee: `treatment` (`estimate`, `not_included`, `note_only`), rate %, note threshold, providers it does not apply to |
+
+Integrity:
+- `tariff_versions_no_overlapping_approved`: two **approved** versions of one provider and category
+  never overlap (drafts may, as proposals).
+- Approval needs `approved_at` and `approved_by`, at least one charge, and no overlapping slabs.
+- **Approved rows are frozen** (triggers): only `status` may change, and only to `withdrawn`;
+  approved rows cannot be deleted; charges and provider links of an approved parent cannot be
+  added, changed or removed. A correction is a new version.
+- No migration loads rates yet; a unit test fails if one does (change it deliberately when the
+  owner approves real rates).
 
 ### `electricity_connections`
 The supply point on the bill.
@@ -260,7 +305,7 @@ ownership. Signed URLs are not used.
 
 ## Seed data
 
-`supabase/seed.sql` loads **reference data only**: the 10 providers and the 9 tariff categories.
+`supabase/seed.sql` loads **reference data only**: the 12 providers and the 9 tariff categories (3 retired).
 It is idempotent (`on conflict … do update`). It contains no users, no demo data and no
 tariff rates. Rates will only be added in a later phase with a cited, verified source.
 
@@ -348,6 +393,5 @@ Storage and failure behaviour:
 ## Planned tables (later phases)
 
 These will each arrive as new migrations, with `user_id` and composite FKs where they are
-user-owned: tariff_versions (effective-date ranges protected by a `btree_gist` exclusion
-constraint), tariff_slabs, tariff_charges, budgets, usage_forecasts (record
-`tariff_version_id`), alerts, appliances.
+user-owned: budgets, usage_forecasts (record the `tariff_versions.id` used), alerts, appliances.
+The tariff tables arrived in Phase 3 (0015).

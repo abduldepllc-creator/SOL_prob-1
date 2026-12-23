@@ -29,6 +29,8 @@ export interface BillPayload {
   bill: unknown;
   extraction?: unknown;
   detectedReference?: string | null;
+  /** Values exactly as read from the document (payload form). Provenance is worked out by the server. */
+  readValues?: unknown;
 }
 
 function revalidateBills(connectionId?: string) {
@@ -47,6 +49,7 @@ export async function createBillAction(payload: BillPayload): Promise<BillSaveSt
   const result = await getServices().bills.create(user.id, payload.bill, {
     extraction: payload.extraction,
     detectedReference: typeof payload.detectedReference === "string" ? payload.detectedReference : null,
+    readValues: payload.readValues,
   });
   if (!result.ok) return errorState(result.error) as BillSaveState;
   revalidateBills(connectionIdOf(payload.bill));

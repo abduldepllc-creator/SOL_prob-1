@@ -1,10 +1,10 @@
 import { z } from "zod";
 
-import { BILL_FIELD_SOURCES, BILL_LINE_ITEM_TYPES, BILL_TRACKED_FIELDS } from "@/domain/bills/types";
+import { BILL_LINE_ITEM_TYPES, BILL_TRACKED_FIELDS, type BillTrackedField } from "@/domain/bills/types";
 import { OCR_ENGINES } from "@/domain/bills/extraction";
 import { METER_REGISTER_KINDS } from "@/domain/connections/types";
 import { READING_VALUE_SPEC } from "@/domain/readings/types";
-import { parseDecimal } from "@/domain/shared/decimal";
+import { parseDecimal, SANCTIONED_LOAD_KW_SPEC } from "@/domain/shared/decimal";
 import { parseRupeesToPaisa } from "@/domain/shared/money";
 import { isDateKey, isMonthKey } from "@/domain/shared/time";
 
@@ -67,6 +67,20 @@ export const billInputSchema = z.object({
   readingDate: optionalDate("reading date"),
   dueDate: optionalDate("due date"),
   unitsBilled: optionalReading,
+  /** MDI (kW) printed on a time-of-use bill. Typed by the user; never read from a document. */
+  mdiKw: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value, ctx) => {
+      if (!value) return null;
+      const parsed = parseDecimal(value, SANCTIONED_LOAD_KW_SPEC);
+      if (parsed === null) {
+        ctx.addIssue({ code: "custom", message: "Enter the maximum demand (MDI) in kW, e.g. 4.5 (up to 2 decimals)." });
+        return z.NEVER;
+      }
+      return parsed;
+    }),
   amountPayablePaisa: rupees("Enter the amount payable within the due date, e.g. 16,421.50."),
   amountAfterDueDatePaisa: z
     .string()
@@ -86,7 +100,6 @@ export const billInputSchema = z.object({
     z.object({ previousReading: optionalReading, currentReading: optionalReading }),
   ),
   lineItems: z.array(billLineItemSchema).max(40, "A bill can have at most 40 charges."),
-  fieldSources: z.partialRecord(z.enum(BILL_TRACKED_FIELDS), z.enum(BILL_FIELD_SOURCES)).default({}),
   documentId: z
     .string()
     .trim()
@@ -95,6 +108,27 @@ export const billInputSchema = z.object({
     .pipe(z.uuid().nullable()),
 });
 export type BillInput = z.output<typeof billInputSchema>;
+export type BillPayloadKey = keyof z.input<typeof billInputSchema>;
+
+/**
+ * The payload key that carries each tracked field. Provenance on create is
+ * worked out on the server by putting the value as read into the payload under
+ * this key and comparing (known issue P2-6, resolved in Phase 3). The browser
+ * never sends provenance: any `fieldSources` it sends is stripped by the schema.
+ * The tariff category is chosen by the user and never read from a document.
+ */
+export const BILL_FIELD_PAYLOAD_KEYS = {
+  billingMonth: "billingMonth",
+  issueDate: "issueDate",
+  readingDate: "readingDate",
+  dueDate: "dueDate",
+  unitsBilled: "unitsBilled",
+  amountPayable: "amountPayablePaisa",
+  amountAfterDueDate: "amountAfterDueDatePaisa",
+  tariffCategoryId: null,
+  registers: "registers",
+  lineItems: "lineItems",
+} as const satisfies Record<BillTrackedField, BillPayloadKey | null>;
 
 /**
  * Metadata about reading the document, sent by the browser. Numbers and fixed

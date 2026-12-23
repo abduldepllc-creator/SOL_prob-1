@@ -60,6 +60,13 @@ export interface ProtectedReferenceNumber {
   last4: string;
 }
 
+/**
+ * Residential status as printed on the bill (S.R.O. 46(I)/2026 Annex-V A-1
+ * defines it; the app never decides it). Confirmed by the user per connection.
+ */
+export const RESIDENTIAL_STATUSES = ["lifeline", "protected", "unprotected"] as const;
+export type ResidentialStatus = (typeof RESIDENTIAL_STATUSES)[number];
+
 /** Persistence shape — mirrors public.electricity_connections. */
 export interface ConnectionRecord {
   id: string;
@@ -71,6 +78,14 @@ export interface ConnectionRecord {
   meterType: MeterType;
   /** numeric(8,2) as a normalized string, or null when unknown. */
   sanctionedLoadKw: string | null;
+  /** Confirmed by the user from their bill; null = not confirmed (no estimate). */
+  residentialStatus: ResidentialStatus | null;
+  /** When the user confirmed residentialStatus (set exactly when it is set). */
+  residentialStatusConfirmedAt: string | null;
+  /** Unconfirmed hint from a retired residential sub-category. Never used for estimates. */
+  residentialStatusHint: ResidentialStatus | null;
+  isPrepaid: boolean;
+  hasNetMetering: boolean;
   status: ConnectionStatus;
   createdAt: string;
   updatedAt: string;
@@ -80,7 +95,17 @@ export interface ConnectionRecord {
  * The id is chosen by the caller (the service) before the record exists,
  * because the reference-number ciphertext is bound to it.
  */
-export type NewConnectionRecord = Omit<ConnectionRecord, "userId" | "createdAt" | "updatedAt">;
+/** Tariff-related fields default to "not confirmed", not prepaid, no net metering. */
+type ConnectionTariffFields = "residentialStatus" | "residentialStatusConfirmedAt" | "residentialStatusHint" | "isPrepaid" | "hasNetMetering";
+export const CONNECTION_TARIFF_DEFAULTS = {
+  residentialStatus: null,
+  residentialStatusConfirmedAt: null,
+  residentialStatusHint: null,
+  isPrepaid: false,
+  hasNetMetering: false,
+} as const satisfies Pick<ConnectionRecord, ConnectionTariffFields>;
+export type NewConnectionRecord = Omit<ConnectionRecord, "userId" | "createdAt" | "updatedAt" | ConnectionTariffFields> &
+  Partial<Pick<ConnectionRecord, ConnectionTariffFields>>;
 export type ConnectionRecordPatch = Partial<Omit<NewConnectionRecord, "id">>;
 
 /** Persistence shape — mirrors public.meters. */

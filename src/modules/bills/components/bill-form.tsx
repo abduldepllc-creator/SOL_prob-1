@@ -21,8 +21,8 @@ import type { FieldErrors } from "@/types/result";
 import { createBillAction, previewBillAction, updateBillAction, type BillSaveState } from "../actions";
 import {
   billRegistersFor,
-  fieldSourcesFor,
   newLineItemKey,
+  readValuesPayload,
   toBillPayload,
   type BillFormValues,
   type BillRegister,
@@ -131,7 +131,6 @@ export function BillForm({
   const payload = () =>
     toBillPayload(values, registers, {
       documentId: mode === "create" ? (documentId ?? null) : null,
-      fieldSources: mode === "create" && documentId ? fieldSourcesFor(values, review?.extracted ?? {}) : undefined,
     });
 
   function focusFirstError(fieldErrors?: FieldErrors) {
@@ -164,7 +163,12 @@ export function BillForm({
       }
       const result =
         mode === "create"
-          ? await createBillAction({ bill: payload(), extraction: extractionMeta, detectedReference })
+          ? await createBillAction({
+              bill: payload(),
+              extraction: extractionMeta,
+              detectedReference,
+              readValues: documentId && review ? readValuesPayload(review, registers) : undefined,
+            })
           : await updateBillAction(billId ?? "", { bill: payload() });
       setState(result);
       if (result.status === "success") {
@@ -339,6 +343,24 @@ export function BillForm({
               />
             </FormField>
           </div>
+          {registers.includes("peak") ? (
+            <FormField
+              id={fid("mdiKw")}
+              label="Maximum demand, MDI (kW)"
+              optional
+              error={error("mdiKw")}
+              hint="Printed on time-of-use bills. Without it, a fixed-charge estimate can only show a minimum."
+              className="sm:w-1/2 sm:pr-2"
+            >
+              <Input
+                {...fieldA11y(fid("mdiKw"), error("mdiKw"))}
+                inputMode="decimal"
+                className="numeric"
+                value={values.mdiKw}
+                onChange={(e) => update({ mdiKw: e.target.value })}
+              />
+            </FormField>
+          ) : null}
         </div>
       </fieldset>
 

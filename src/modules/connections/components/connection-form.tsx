@@ -12,14 +12,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { METER_TYPES, METERING_MODES, type ConnectionStatus } from "@/domain/connections/types";
+import { NativeSelect } from "@/components/forms/native-select";
+import { METER_TYPES, METERING_MODES, RESIDENTIAL_STATUSES, type ConnectionStatus, type ResidentialStatus } from "@/domain/connections/types";
 import type { Provider, TariffCategory } from "@/domain/providers/types";
 import { idleFormState, type FormState } from "@/lib/forms";
 import { validate } from "@/lib/validation";
 import { createConnectionSchema, updateConnectionSchema } from "@/lib/validation/connection-schemas";
 import type { FieldErrors } from "@/types/result";
 
-import { METER_TYPE_LABELS, METERING_MODE_LABELS } from "../labels";
+import { METER_TYPE_LABELS, METERING_MODE_LABELS, RESIDENTIAL_STATUS_LABELS } from "../labels";
 
 export interface ConnectionFormValues {
   nickname: string;
@@ -31,6 +32,10 @@ export interface ConnectionFormValues {
   sanctionedLoadKw: string;
   meterMultiplier: string;
   status: ConnectionStatus;
+  /** "" = not confirmed. */
+  residentialStatus: "" | ResidentialStatus;
+  isPrepaid: "yes" | "no";
+  hasNetMetering: "yes" | "no";
 }
 
 export const EMPTY_CONNECTION_VALUES: ConnectionFormValues = {
@@ -43,6 +48,9 @@ export const EMPTY_CONNECTION_VALUES: ConnectionFormValues = {
   sanctionedLoadKw: "",
   meterMultiplier: "1",
   status: "active",
+  residentialStatus: "",
+  isPrepaid: "no",
+  hasNetMetering: "no",
 };
 
 type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
@@ -65,6 +73,7 @@ export function ConnectionForm({
   maskedReferenceNumber,
   cancelHref,
   meterSettingsLockedFor,
+  residentialStatusHint,
 }: {
   mode: "create" | "edit";
   action: Action;
@@ -75,6 +84,8 @@ export function ConnectionForm({
   cancelHref: string;
   /** Connection id when the active meter already has readings: mode and multiplier are then read-only here. */
   meterSettingsLockedFor?: string;
+  /** Unconfirmed status carried over from a retired sub-category, shown until the user confirms one. */
+  residentialStatusHint?: ResidentialStatus | null;
 }) {
   const locked = Boolean(meterSettingsLockedFor);
   const router = useRouter();
@@ -319,6 +330,65 @@ export function ConnectionForm({
             </div>
           </div>
         ) : null}
+      </fieldset>
+
+      <fieldset className="space-y-5">
+        <legend className="mb-1 text-sm font-semibold text-ink">Tariff details</legend>
+        <p className="text-sm text-muted-foreground">
+          Copy these from your bill. Cost estimates are only shown when they are confirmed here.
+        </p>
+        <div className="grid gap-5 sm:grid-cols-2">
+          {selectedCategory?.sector === "residential" ? (
+            <FormField
+              id={fid("residentialStatus")}
+              label="Residential status on your bill"
+              hint={
+                residentialStatusHint && !values.residentialStatus
+                  ? `Your earlier category suggested "${RESIDENTIAL_STATUS_LABELS[residentialStatusHint]}". Check your latest bill and confirm.`
+                  : "Lifeline, protected or unprotected, as printed on your latest bill."
+              }
+              error={error("residentialStatus")}
+            >
+              <NativeSelect
+                {...fieldA11y(fid("residentialStatus"), error("residentialStatus"), true)}
+                name="residentialStatus"
+                value={values.residentialStatus}
+                onChange={(e) => set("residentialStatus", e.target.value as ConnectionFormValues["residentialStatus"])}
+              >
+                <option value="">Not confirmed yet</option>
+                {RESIDENTIAL_STATUSES.map((r) => (
+                  <option key={r} value={r}>
+                    {RESIDENTIAL_STATUS_LABELS[r]}
+                  </option>
+                ))}
+              </NativeSelect>
+            </FormField>
+          ) : (
+            <input type="hidden" name="residentialStatus" value="" />
+          )}
+          <FormField id={fid("isPrepaid")} label="Prepaid meter" error={error("isPrepaid")}>
+            <NativeSelect
+              {...fieldA11y(fid("isPrepaid"), error("isPrepaid"))}
+              name="isPrepaid"
+              value={values.isPrepaid}
+              onChange={(e) => set("isPrepaid", e.target.value === "yes" ? "yes" : "no")}
+            >
+              <option value="no">No</option>
+              <option value="yes">Yes</option>
+            </NativeSelect>
+          </FormField>
+          <FormField id={fid("hasNetMetering")} label="Net metering (solar export)" error={error("hasNetMetering")}>
+            <NativeSelect
+              {...fieldA11y(fid("hasNetMetering"), error("hasNetMetering"))}
+              name="hasNetMetering"
+              value={values.hasNetMetering}
+              onChange={(e) => set("hasNetMetering", e.target.value === "yes" ? "yes" : "no")}
+            >
+              <option value="no">No</option>
+              <option value="yes">Yes</option>
+            </NativeSelect>
+          </FormField>
+        </div>
       </fieldset>
 
       <div className="flex items-start justify-between gap-4 rounded-xl border bg-muted/40 p-4">

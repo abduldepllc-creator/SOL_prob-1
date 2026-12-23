@@ -10,9 +10,11 @@ import type {
   ProviderRepository,
   Repositories,
   TariffCategoryRepository,
+  TariffRepository,
 } from "@/data/repositories";
 import type { AuthUser } from "@/domain/auth/types";
-import type { ConnectionRecord, MeterRecord, NewMeterRecord } from "@/domain/connections/types";
+import { findOverlappingMeter, METER_PERIOD_OVERLAP, nextFreeInstallDate } from "@/domain/connections/meter-periods";
+import { CONNECTION_TARIFF_DEFAULTS, type ConnectionRecord, type MeterRecord, type NewMeterRecord } from "@/domain/connections/types";
 import { err, ok, type Result } from "@/types/result";
 
 import { createMockBillRepository } from "./mock-bill-repository";
@@ -20,6 +22,7 @@ import { cascadeConnection, createMockContext } from "./mock-context";
 import type { MockDatabase } from "./mock-database";
 import { createMockDocumentRepository } from "./mock-document-repository";
 import { createMockReadingRepository } from "./mock-reading-repository";
+import { syntheticTariffData } from "./synthetic-tariffs";
 
 /** Where the mock auth adapter keeps its session token (a cookie in the app, memory in tests). */
 export interface SessionStore {
@@ -160,7 +163,7 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
           return duplicateReference();
         }
         const timestamp = now();
-        const record: ConnectionRecord = { ...data, userId, createdAt: timestamp, updatedAt: timestamp };
+        const record: ConnectionRecord = { ...CONNECTION_TARIFF_DEFAULTS, ...data, userId, createdAt: timestamp, updatedAt: timestamp };
         // One transaction: the connection never exists without its first meter.
         s.connections.push(record);
         s.meters.push(newMeter(userId, record.id, firstMeter, timestamp));
@@ -206,9 +209,11 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
             if (activeMeter.multiplier !== undefined) meter.multiplier = activeMeter.multiplier;
             meter.updatedAt = timestamp;
           } else if (activeMeter.meteringMode !== undefined && activeMeter.multiplier !== undefined) {
-            s.meters.push(
-              newMeter(userId, id, { serialNumber: null, installedAt: null, meteringMode: activeMeter.meteringMode, multiplier: activeMeter.multiplier }, timestamp),
-            );
+            // Starts where the last removed meter ended, so periods never overlap (migration 0013).
+            const installedAt = nextFreeInstallDate(s.meters.filter((m) => m.connectionId === id));
+            const created = newMeter(userId, id, { serialNumber: null, installedAt, meteringMode: activeMeter.meteringMode, multiplier: activeMeter.multiplier }, timestamp);
+            if (findOverlappingMeter(s.meters, created)) return err("CONFLICT", METER_PERIOD_OVERLAP);
+            s.meters.push(created);
           }
         }
         return ok(record);
@@ -261,6 +266,21 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
     },
   };
 
+  // Synthetic data only (see synthetic-tariffs.ts). Returns drafts too, like a
+  // service-role read: callers must keep only approved rows.
+  const tariffData = syntheticTariffData();
+  const tariffs: TariffRepository = {
+    async loadForProvider(providerId) {
+      const copy = structuredClone(tariffData);
+      return {
+        sources: copy.sources,
+        versions: copy.versions.filter((v) => v.providerId === providerId),
+        adjustments: copy.adjustments.filter((a) => a.providerIds.includes(providerId)),
+        taxRules: copy.taxRules,
+      };
+    },
+  };
+
   return {
     auth,
     profiles,
@@ -268,6 +288,7 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
     meters,
     providers,
     tariffCategories,
+    tariffs,
     readings: createMockReadingRepository(context),
     bills: createMockBillRepository(context),
     documents: createMockDocumentRepository(context),

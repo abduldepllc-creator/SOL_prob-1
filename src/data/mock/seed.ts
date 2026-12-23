@@ -1,5 +1,5 @@
 import type { BillLineItem, BillRecord, BillRegisterReading } from "@/domain/bills/types";
-import type { ConnectionRecord, MeterRecord, ProtectedReferenceNumber } from "@/domain/connections/types";
+import { CONNECTION_TARIFF_DEFAULTS, type ConnectionRecord, type MeterRecord, type NewConnectionRecord, type ProtectedReferenceNumber } from "@/domain/connections/types";
 import type { Profile } from "@/domain/profiles/types";
 import type { MeterReadingRecord, ReadingValue } from "@/domain/readings/types";
 import { addDays, addMonths, toDateKey, toMonthKey, zonedLocalToInstant, type DateKey } from "@/domain/shared/time";
@@ -37,13 +37,14 @@ export function createDemoSeed(deps: SeedDependencies): MockDatabaseState {
   const connection = (
     id: string,
     userId: string,
-    fields: Omit<ConnectionRecord, "id" | "userId" | "referenceNumber" | "createdAt" | "updatedAt"> & {
+    fields: Omit<NewConnectionRecord, "id" | "referenceNumber"> & {
       referenceNumber: string;
       createdDaysAgo: number;
     },
   ): ConnectionRecord => {
     const { referenceNumber, createdDaysAgo, ...rest } = fields;
     return {
+      ...CONNECTION_TARIFF_DEFAULTS,
       id,
       userId,
       ...rest,
@@ -273,6 +274,7 @@ function createDemoActivity(
       issueDate: `${month}-27`,
       dueDate: `${addMonths(month, 1)}-08`,
       unitsBilled,
+      mdiKw: null,
       amountPayablePaisa: payable,
       // Demo late amount: a fixed illustrative difference, not a surcharge rule.
       amountAfterDueDatePaisa: payable + 150_000,

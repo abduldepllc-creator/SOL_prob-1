@@ -19,7 +19,7 @@ import {
 import { DEFAULT_METER_MULTIPLIER, type ConnectionRecord, type MeterRecord } from "@/domain/connections/types";
 import { addDays, addMonths, firstOfMonth } from "@/domain/shared/time";
 import { validateDeep } from "@/lib/validation";
-import { billFilterSchema, billInputSchema, extractionInputSchema, type BillInput } from "@/lib/validation/bill-schemas";
+import { BILL_FIELD_PAYLOAD_KEYS, billFilterSchema, billInputSchema, extractionInputSchema, type BillInput } from "@/lib/validation/bill-schemas";
 import { err, ok, type Result } from "@/types/result";
 
 import type { DocumentService } from "./document-service";
@@ -147,12 +147,39 @@ export function createBillService(deps: BillServiceDependencies) {
       readingDate: input.readingDate,
       dueDate: input.dueDate,
       unitsBilled: input.unitsBilled,
+      mdiKw: input.mdiKw,
       amountPayablePaisa: input.amountPayablePaisa,
       amountAfterDueDatePaisa: input.amountAfterDueDatePaisa,
       tariffCategoryId: input.tariffCategoryId,
       registers: registersFrom(input.registers),
       lineItems,
     };
+  }
+
+  /**
+   * extracted = read and saved unchanged; corrected = read, then changed (or the
+   * value as read is not valid); manual = not read. Each value as read is put
+   * into the final payload in place of the saved one and validated the same
+   * way, so formatting differences (commas, spaces) do not count as changes.
+   */
+  function provenanceOnCreate(
+    raw: Record<string, unknown>,
+    saved: BillFields,
+    readValues: unknown,
+  ): Partial<Record<BillTrackedField, BillFieldSource>> {
+    const read = typeof readValues === "object" && readValues !== null && !Array.isArray(readValues) ? (readValues as Record<string, unknown>) : {};
+    const after = fieldValues(saved);
+    const sources: Partial<Record<BillTrackedField, BillFieldSource>> = {};
+    for (const field of BILL_TRACKED_FIELDS) {
+      const key = BILL_FIELD_PAYLOAD_KEYS[field];
+      if (key === null || !Object.hasOwn(read, key)) {
+        sources[field] = "manual";
+        continue;
+      }
+      const candidate = billInputSchema.safeParse({ ...raw, [key]: read[key] });
+      sources[field] = candidate.success && fieldValues(toRecordFields(candidate.data))[field] === after[field] ? "extracted" : "corrected";
+    }
+    return sources;
   }
 
   async function checkTariff(id: string | null): Promise<Result<true>> {
@@ -240,10 +267,16 @@ export function createBillService(deps: BillServiceDependencies) {
       return ok(compareReference(connection.value, typeof detected === "string" ? detected.slice(0, 64) : null));
     },
 
+    /**
+     * Creates a bill. For a bill from a document, `readValues` holds the values
+     * exactly as they were read, in payload form (only the fields that were
+     * read). Provenance is worked out here by comparing them with the saved
+     * values; the browser never says what is "extracted".
+     */
     async create(
       userId: string,
       raw: unknown,
-      options: { extraction?: unknown; detectedReference?: string | null } = {},
+      options: { extraction?: unknown; detectedReference?: string | null; readValues?: unknown } = {},
     ): Promise<Result<{ id: string; warnings: BillWarning[] }>> {
       const parsed = validateDeep(billInputSchema, raw);
       if (!parsed.ok) return parsed;
@@ -273,9 +306,7 @@ export function createBillService(deps: BillServiceDependencies) {
           };
         }
       }
-      const fieldSources: Partial<Record<BillTrackedField, BillFieldSource>> = fromDocument
-        ? Object.fromEntries(BILL_TRACKED_FIELDS.map((f) => [f, input.fieldSources[f] ?? "manual"]))
-        : {};
+      const fieldSources = fromDocument ? provenanceOnCreate(raw as Record<string, unknown>, fields, options.readValues) : {};
 
       const meters = await repos.meters.listByConnection(userId, input.connectionId);
       const created = await repos.bills.create(

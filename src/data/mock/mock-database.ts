@@ -43,8 +43,9 @@ import type { MeterReadingRecord, MeterSettingCorrectionRecord } from "@/domain/
  * migrated or overwritten); run `npm run mock:reset`.
  *   2 — Phase 1 corrections (meters)
  *   3 — Phase 2 (readings, bills, documents, OCR metadata, setting corrections)
+ *   4 — Phase 3 (connection residential status / prepaid / net metering, bill MDI)
  */
-export const MOCK_SCHEMA_VERSION = 3;
+export const MOCK_SCHEMA_VERSION = 4;
 
 /** Mock-only user record (Supabase Auth owns this table in production). */
 export interface MockUserRecord {

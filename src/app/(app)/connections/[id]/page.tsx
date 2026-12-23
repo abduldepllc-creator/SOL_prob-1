@@ -13,7 +13,7 @@ import { formatDateTime } from "@/lib/utils/format";
 import { requireUser } from "@/modules/auth/server";
 import { ConnectionDetailActions } from "@/modules/connections/components/connection-actions";
 import { ConnectionStatusBadge } from "@/modules/connections/components/connection-status-badge";
-import { METER_TYPE_LABELS, METERING_MODE_LABELS, REGISTER_LABELS } from "@/modules/connections/labels";
+import { METER_TYPE_LABELS, METERING_MODE_LABELS, REGISTER_LABELS, RESIDENTIAL_STATUS_LABELS } from "@/modules/connections/labels";
 import { getServices } from "@/services";
 
 export const metadata: Metadata = { title: "Connection" };
@@ -62,6 +62,19 @@ async function ConnectionDetail({ params }: { params: Promise<{ id: string }> })
               </Detail>
               <Detail label="Provider">{c.provider ? `${c.provider.code} · ${c.provider.name}` : "—"}</Detail>
               <Detail label="Tariff category">{c.tariffCategory?.name ?? "—"}</Detail>
+              {c.tariffCategory?.code === "RESIDENTIAL" ? (
+                <Detail label="Residential status">
+                  {c.residentialStatus ? RESIDENTIAL_STATUS_LABELS[c.residentialStatus] : "Not confirmed"}
+                  {!c.residentialStatus && c.residentialStatusHint ? (
+                    <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+                      Your earlier category suggested {RESIDENTIAL_STATUS_LABELS[c.residentialStatusHint]}. Confirm it from your bill.
+                    </span>
+                  ) : null}
+                </Detail>
+              ) : null}
+              <Detail label="Prepaid / net metering">
+                {c.isPrepaid ? "Prepaid" : "Not prepaid"} · {c.hasNetMetering ? "Net metering" : "No net metering"}
+              </Detail>
               <Detail label="Meter type">{METER_TYPE_LABELS[c.meterType]}</Detail>
               <Detail label="Sanctioned load">
                 <span className="numeric">{c.sanctionedLoadKw ? `${formatDecimal(c.sanctionedLoadKw)} kW` : "Not provided"}</span>
