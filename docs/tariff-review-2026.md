@@ -1,0 +1,411 @@
+# Tariff data review: residential, 2026 (Phase 3, Step 2)
+
+**Status: DRAFT. Nothing in this document is verified until the owner approves it.**
+**Step 2 review (2026-12-24): approved to continue; real rates NOT approved.** The owner's decisions are in §0,
+the extra research pass (Part A) in §0b. No rate from this document is loaded anywhere: the database tables
+exist but are empty, and local development uses obviously synthetic rates.
+Every row carries an empty "Checked by owner" column. Rates read from scanned pages count as draft OCR output, even where the scan is clear.
+
+- Rates last checked: **2026-12-24**.
+- Scope: residential (tariff A-1) only, for tariffs in force from **1 January 2026**. Earlier periods are *unavailable*.
+- Not covered, and the app shows **no estimate** for them: prepaid residential, temporary residential (E-1(i)), net-metered connections, and units billed under the Incremental Consumption Package.
+- Only official documents were used: NEPRA decisions, gazette S.R.O.s and FBR law texts. No figure comes from news reports or from memory.
+
+---
+
+## 0. Owner decisions (Step 2 review, 2026-12-24)
+
+| # | Topic | Decision | How the app applies it |
+|---|---|---|---|
+| 1 | V2 start date | Agreed: unknown. | Any reading period touching February 2026 is estimated under **each** version (V1 and V2), shown side by side, never blended. Later periods use V2. |
+| 2 | The two inferences (unprotected = all units at the slab rate; fixed charge of the slab the total falls in) | Accepted provisionally. | Labelled **"derived rule"**, not "verified" (`whole_slab_unprotected`, `fixed_charge_slab_by_total`). §0b adds supporting official wording (CSM §6.1.1.1(c)). |
+| 3 | Sales tax | Main figure stays "Estimated charges before taxes". | "Estimated sales tax on the charges shown" is a **separate line** below it. **No sales tax line for TESCO** until its exemption is confirmed. **Rupee budgets stay off** until the debt service surcharge, electricity duty and PTV fee are each confirmed as charged or not charged. |
+| 4 | Time of use | Estimates allowed where peak and off-peak are read separately. | MDI missing: fixed charge on 50% of sanctioned load, labelled **"at least"**. **No peak-hour advice** until hours are confirmed by the owner (§0b now has them from the notices). |
+| 5 | Earlier 2026 adjustments | Not transcribed now. | Shown as **"not included"** (not "not yet known"). Backtests compare **energy and fixed charges only**. |
+| — | QTA Q3 | Include. | Label: **gazette notice found: S.R.O. 2356(I)/2026** (§0b), replacing "NEPRA decision, gazette notice not found". |
+| — | Further tax, debt service surcharge | — | Listed as **"not included, unconfirmed"**, never as zero. |
+| — | Income tax s.235 | Not calculated while the bill total is incomplete. | A neutral note when the estimate is near or above Rs 25,000 (threshold comes from the approved tax rule, not from code). |
+| — | 5 kW and above without ToU readings | No rupee estimate until the rule is confirmed. | Engine reason `needs_time_of_use_readings`. |
+| — | Protected / lifeline status | The user confirms it from their bill. | Stored per connection (`residential_status`); never decided from history. |
+
+---
+
+## 0b. Part A: extra research pass (2026-12-24)
+
+Sources added (all official; links checked 2026-12-24):
+
+| Key | Document | Number and date | Link |
+|---|---|---|---|
+| S41–S51 | XWDISCO notifications, uniform tariff CY2026: 41 FESCO, 42 GEPCO, **43 HAZECO**, 44 HESCO, 45 IESCO, 46 LESCO, 47 MEPCO, 48 PESCO, 49 QESCO, 50 SEPCO, **51 TESCO** (52 K-Electric) | S.R.O. 41–51(I)/2026, 13-01-2026 | `https://nepra.org.pk/tariff/Tariff/Notifications/2026/01%20Jan/S.R.O.%20NN%281%292026%20dated%2013.01.2026.pdf` (NN = 41…51) |
+| S2356 | QTA Q3 CY2026, gazette notification | S.R.O. 2356(I)/2026, 09-12-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/12%20Dec/SRO%202356%28I%29-2026%20Dated%2009-12-2026.pdf) |
+| CSM | NEPRA Consumer Service Manual (revised) | 26-11-2025 | [PDF](https://nepra.org.pk/Legislation/7-Manuals/2025/CONSUMER%20SERVICE%20MANUAL%20%28CSM%29%20REVISED%202025.pdf) |
+| KE-TS | K-Electric "Tariff structure" page (KE-published schedule) | current to S.R.O. 2356 | [page](https://ke.com.pk/tariff-structure/) |
+| S1643 | NEPRA notification on the KE MYT review; para 3: KE consumers "will be charged tariff as applicable to consumers of XWAPDA DISCOs" | S.R.O. 1643(I)/2026, 23-09-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/09%20Sep/SRO%201643(I)-2026%20Dated%2023-09-2026.PDF) |
+| S2100 | Semi-annual review of the industrial/agricultural incremental package (no residential rates) | S.R.O. 2100(I)/2026, 12-11-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/11%20Nov/SRO%202100(I)-2026%20Dated%2012-11-2026.pdf) |
+| MoE-ICP | Ministry of Energy letter on the incremental package: "Quarterly Tariff Adjustments (QTAs), Debt Service Surcharge (DSS) and negative FCAs shall not be applicable on incremental consumption" | No. TARIFF/INCREMENTAL CONSUMPTION PACKAGE-2025, Nov 2025 | [PDF](https://nepra.org.pk/Admission%20Notices/2025/11%20Nov/D-13329%2006-11-2025%20MOE.pdf) |
+| PD-FAQ | Ministry of Energy (Power Division) FAQ page "What taxes are charged in Electricity bills?" — **undated**, and states GST at 17% (outdated) | — | [page](https://power.gov.pk/Detail/YThmNWQ5OGQtZGY5NC00NDk0LTgzN2MtZThhZTEzMTY5NTg2) |
+
+Findings:
+
+| Item | Finding (exact wording where quoted) | Source, PDF page | Confidence | Changes |
+|---|---|---|---|---|
+| Other V1 notices (S41–45, 47, 49–51) | Page 1 of each: same wording, *"come into force on and from the 1st day of January, 2026"*. Annex-A-1 is PDF page 16 in all ten XWDISCO notices; the residential columns match S46 (cropped and compared). | S41–S51 p1, p16 | clear (p1); hard to read (p16, as S46) | §2 V1 row: mapping now confirmed |
+| **Lifeline eligibility** | *"'Life Line Consumer' means those residential consumers having single phase electric connection with a sanctioned load up to 1 kW. The lifeline consumers to include residential Non-Time of Use (Non-ToU) consumers having maximum of last twelve months and current month's consumption ≤100 units; two rates for ≤ 50 and ≤100 units will continue."* | S46 Annex-V Part-II A-1, p44 (same text OCR'd in all 11 XWDISCO notices) | clear | §4 row "Lifeline eligibility": found. App: user still confirms; the engine refuses lifeline above 100 units, on three-phase or above 1 kW |
+| **Protected eligibility** | *"'Protected consumers' mean Non-ToU residential consumers consuming ≤ 200 kWh per month consistently for the past 6 months. Residential Non-ToU consumers not falling under the protected category would be categorized under 'Un-protected consumer category'."* | S46 p44 (all 11) | clear | §4 row found. App: user still confirms (as decided); engine refuses protected above 200 units in the period |
+| **Peak hours (XWDISCOs)** | Dec–Feb 5 PM–9 PM; Mar–May 6 PM–10 PM; Jun–Aug 7 PM–11 PM; Sep–Nov 6 PM–10 PM; off-peak the remaining 20 hours; *"To be duly adjusted in case of day light time saving"*. | Annex-V Part-I item 10: S41 p43, S42 p125, S43 p104, S44 p100, S45 p43, S46 p43, S47 p136, S48 p143, S49 p102, S50 p104, S51 p108 | clear (all 11 read by eye or OCR) | §4 row found. **Still no advice in the app** until the owner confirms |
+| Peak hours (K-Electric) | April–October 6:30 PM–10:30 PM; November–March 6:00 PM–10:00 PM. | KE-TS | clear; differs from XWDISCOs | KE only |
+| **Billing period / long periods** | Annex-V Part-I 1: *"'Month or Billing Period' … means a billing month of 31 days or less reckoned from the date of last meter reading. If, for any reason, the scheduled reading period of a consumer exceeds the number of days in a calendar month, the total consumption should be prorated to match the number of days in that calendar month for determining the applicable slab rate and same be used for actual billing purpose."* CSM §6.1.1.1: *"if billing cycle exceeds beyond the defined billing period then pro-rata billing be carried out"*; its examples normalise to **30 days** (54/33×30 = 49; 309/33×30 = 281), carry the excess forward (§6.1.1.2, shown separately on the bill) and keep the lifeline/protected status. | S46 p42; CSM p45 | clear | Engine: pro-rate to the **days of the billing month** (Annex-V wording), rest carried forward, labelled derived rule. **Owner to choose: billing-month days or CSM's 30.** |
+| Unprotected slab method (support for inference 1) | CSM §6.1.1.1(c) "Lower to Higher Slab": *"First 281 units will be charged as per (201-300) slab rate"*. | CSM p45 | clear | Still a derived rule (it is an example, not a rule) |
+| Billing demand (general) | *"'Billing Demand' means the 25% of the sanction load or Actual maximum demand recorded in a month, whichever is higher"* (V1 general definition). V2's specific note (50% for ToU domestic, §4) is the later, specific rule. | S46 p42 | clear | ToU uses V2's 50% from the tariff data |
+| Short periods, mid-cycle change, rounding | Short periods: covered by "31 days or less" (billed as read; no pro-rating). Mid-cycle rate change: **no rule found**. Rounding of units, kW or rupees: **no rule found**. Tariff category change: CSM §2.15 pro-rates after 10 days (a category change, not a rate change). | S46 p42; CSM | — | Both versions shown; rounding labelled derived (exact values, each line rounded to the paisa) |
+| **5 kW and above without a ToU meter** | Annex-V A-1: *"All new consumers having sanctioned load 5 kW and above shall be provided T.O.U metering arrangement … All existing consumers having sanctioned load 5 kW and above shall be provided T.O.U metering arrangement and converted to A-1(b) Tariff by the Company."* No rule for billing such a consumer **before** the ToU meter is installed (A-2 has one for commercial; A-1 does not). CSM p32: a notice is issued and a ToU meter installed. | S46 p44; CSM p32 | clear (no residential interim rule) | Remains **no estimate** |
+| QTA Q3 gazette | S.R.O. 2356(I)/2026, 09-12-2026: Rs 1.1948/kWh, billing months Dec-2026 to Feb-2027, same exemptions, K-Electric included. | S2356 | clear | §5 label changed |
+| Debt service surcharge | The Ministry of Energy confirms a separate DSS exists (it is excluded on incremental-package units). **No notification with rate, dates or exemptions found.** The PD-FAQ lists a "Financing Cost Surcharge … @ Rs.0.43 per kWh … except life line" but is undated and does not call it the DSS. News reports (not used) cite Rs 3.23. | MoE-ICP p1; PD-FAQ | **not found** | stays "not included, unconfirmed" |
+| Electricity duty | K-Electric: *"Domestic = 1.5% … of Variable Charges"*. XWDISCOs: PD-FAQ says *"a provincial duty … ranging from 1.0% to 1.5% of Variable Charges"* (undated). No provincial notification found; news reports (not used) say collection through bills ended 01-07-2025. | KE-TS; PD-FAQ | KE: clear (KE schedule); XWDISCO: **unconfirmed** | stays "not included, unconfirmed" everywhere until the owner decides |
+| PTV fee | PD-FAQ: *"PTV license fee is being charged @ Rs.35/- for domestic"* (undated). A GEPCO filing mentions S.R.O. 1358(I)/2025, 29-07-2025, on its collection — **not read**. News reports (not used) say it was removed in July 2025. | PD-FAQ | **unconfirmed** (contradictory, undated) | stays "not included, unconfirmed" |
+| Further tax | PD-FAQ: 3% on consumers without STRN *"except domestic, agriculture, Bulk consumers and street light connections"* (undated, and the rate differs from the STA's 4%). | PD-FAQ | **unconfirmed** | stays "not included, unconfirmed" |
+| Newer rate notices | S1643 and S2100 (Sep and Nov 2026) do not change residential rates. No notice after S279 changing residential base rates was found. | S1643, S2100 | clear | V2 remains open-ended |
+
+**Changed table rows (versus the Step 2 draft):** §2 V1 row (company mapping confirmed); §3 HAZECO/TESCO note (S.R.O. numbers now known: 43 and 51); §4 rows "Unprotected: no slab benefit" and "Which slab's fixed charge applies" (now *derived rule*), "Protected eligibility", "Lifeline eligibility", "ToU peak and off-peak hours", "Rounding", "Mid-cycle tariff change" (findings above); §5 QTA Q3 (gazette found), earlier adjustments ("not included"), DSS; §6 electricity duty and PTV fee rows; §9 replaced by the data model as built; §10 answered.
+
+---
+
+## 1. Sources
+
+| Key | Document | Number and date | Link |
+|---|---|---|---|
+| S46 | Notification for LESCO: uniform tariff CY2026 | S.R.O. 46(I)/2026, 13-01-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/01%20Jan/S.R.O.%2046%281%292026%20dated%2013.01.2026.pdf) |
+| S48 | Notification for PESCO: uniform tariff CY2026 | S.R.O. 48(I)/2026, 13-01-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/01%20Jan/S.R.O.%2048%281%292026%20dated%2013.01.2026.pdf) |
+| S52 | Notification for K-Electric: GoP Applicable Uniform Tariff (Annex-C) | S.R.O. 52(I)/2026, 13-01-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/01%20Jan/S.R.O.%2052%281%292026%20dated%2013.01.2026.pdf) |
+| D0112 | NEPRA decision on the FG motion (consumer-end tariff). Reproduced inside S46, S48 and S52 | NEPRA/R/ADG(Trf)/TRF-100/1004-23, 12-01-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Ex-WAPDA%20DISCOS/2026/Decision%20of%20the%20Authority%20Motion%20of%20Federal%20Govt.%201004-23%20dated%2012.01.2026.PDF) |
+| S279 | Notification of NEPRA decision 11-02-2026, "Rationalization of tariff of XWDISCOs and K-Electric". Decision reproduced inside | S.R.O. 279(I)/2026, 12-02-2026; decision NEPRA/R/DG(Trf)/TRF-100/2935-57, 11-02-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/02%20Feb/S.R.O.%20279%281%292026%20dated%2012-02-2026.pdf) |
+| S2353 | FFCA Oct–Dec 2026, notification and decision | S.R.O. 2353(I)/2026, 08-12-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/12%20Dec/SRO2353%28I%292026%20FFCA%20XWDISCOs%20Oct-2026%20to%20Dec-2026%20Dated%2008-12-2026.PDF) |
+| DFCA10 | NEPRA decision, FCA for October 2026 (sets how the FFCA is applied) | TRF-100, 08-12-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Ex-WAPDA%20DISCOS/2026/TRF-100%20XWDISCOS%20FCA%20OCT-2026%2008-12-2026%2023131-49.PDF) |
+| DQ3 | NEPRA decision, periodic (quarterly) adjustment, Q3 CY2026 | TRF-100, 05-12-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Ex-WAPDA%20DISCOS/2026/TRF-100%20XWDISCOS%20PERIODIC%20ADJUSTMENT%203rd%20QUARTER%20OF%20CY%202026%2005-12-2026%2022908-25.pdf) |
+| S1501 | Quarterly adjustment Q2 CY2026, notification | S.R.O. 1501(I)/2026, 07-09-2026 | [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/09%20Sep/SRO%201501%28I%29-2026%20Dated%2007-09-2026.pdf) |
+| STA | Sales Tax Act 1990, FBR consolidated text "amended upto 30-06-2026" | — | [PDF](https://download1.fbr.gov.pk/Docs/20267171373418951SalesTaxAct1990updatedupto30.06.2026.pdf) |
+| ITO | Income Tax Ordinance 2001, FBR consolidated text "Amended upto 30.06.2026" | — | [PDF](https://download1.fbr.gov.pk/Docs/2026724177725705IncomeTaxOrdinanace2001.pdf) |
+
+Page numbers below are **PDF page numbers** (1-based), not the printed page numbers.
+
+### How the documents were read
+
+| Document | Form | Method |
+|---|---|---|
+| S46, S48, S52, S279 | Scanned images. Text layer is only the registrar's watermark. | Pages rendered to images. **Pass 1**: read visually from the rendered image. **Pass 2**: Tesseract OCR (eng, LSTM) on the same crops. Compared. A third reference was the text layer NEPRA's scanner added to D0112. |
+| D0112 | Scanned, with a poor embedded OCR text layer | Used only as the third reference. |
+| S2353, DFCA10, DQ3, S1501 | Scanned, with a usable embedded OCR text layer | Text layer read, and the operative paragraphs checked by eye. |
+| STA, ITO | Real text PDFs | Text extracted. |
+
+---
+
+## 2. How the 13-01-2026 and 12-02-2026 notifications relate
+
+They are **two separate tariff versions**. They are not merged.
+
+| Version | Notified by | NEPRA decision | Effective from | Effective to | What it says |
+|---|---|---|---|---|---|
+| **V1: CY2026 uniform tariff** | S.R.O. 41(I)–52(I)/2026, 13-01-2026. One per company: 11 XWDISCOs + K-Electric. All twelve were opened (§0b): 41 FESCO, 42 GEPCO, 43 HAZECO, 44 HESCO, 45 IESCO, 46 LESCO, 47 MEPCO, 48 PESCO, 49 QESCO, 50 SEPCO, 51 TESCO, 52 K-Electric. | 12-01-2026 | **01-01-2026**. S46 p1 para 4 and S52 p1 para 4: *"This notification shall come into force on and from the 1st day of January, 2026."* | Replaced by V2 (see the next row). | Residential fixed charges are **Rs per consumer per month**, only above 300 units and for ToU. |
+| **V2: rationalization** | S.R.O. 279(I)/2026, 12-02-2026, "in modification of" S.R.O. 41–52(I)/2026 "to the extent of Annex-A-1, Annex-B-1, Annex-A, Annex-B, Annex II & III … and Annex-C" (S279 p1) | 11-02-2026 | **Unclear.** S279 p1: *"the Federal Government is pleased to notify immediately"*. No other date is given. Annex-A-1 (S279 p15) has a note *"For the month of February 2026, for TOU domestic consumers, where MDI is not available…"*, which suggests the February 2026 billing month was billed under V2. | Open. Still in force on 2026-12-24 as far as these documents show. | Residential fixed charges become **Rs per kW per month** for every class except lifeline. Variable rates above 300 units and ToU off-peak are reduced. |
+
+Other dates that may change rates (warnings only, no rates entered):
+
+- **D0112 para 26** (S52 p13): the uniform tariff *"includes impact of PYA … to be passed on in a period of twelve months from the date of notification … after a period of one year … the uniform tariff after excluding the impact of PYA is attached herewith as Annex-B & B-1, which would become applicable."*
+  - That is about **13-01-2027**.
+  - In the V1 copy, the GoP applicable residential rates in B-1 look the same as in A-1. Only the NEPRA "determined" column changes. Owner to confirm whether B-1 needs its own version.
+- **CY2027 rebasing:** no official notification yet. The app must warn when a cycle runs past 31-12-2026.
+
+---
+
+## 3. Residential rates
+
+**Class definitions:**
+
+- **Lifeline**: up to 50 units and 51–100 units.
+- **Protected**: 1–100 and 101–200 units.
+- **Unprotected**: 1–100 … above 700 units.
+- **ToU**: only for *"Sanctioned load 5 kW & above"* (A-1 row b).
+
+**Columns:**
+
+- *Fixed* is in the unit stated.
+- *Variable* is the "GoP applicable variable charge" (column D of Annex-A-1, or the Annex-C variable column). This is the rate consumers are billed, not the NEPRA "determined" rate.
+
+### 3a. V1, all 11 XWDISCOs (FESCO, GEPCO, HAZECO, HESCO, IESCO, LESCO, MEPCO, PESCO, QESCO, SEPCO, TESCO)
+
+- Source: Annex-A-1, S46 p16, [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/01%20Jan/S.R.O.%2046%281%292026%20dated%2013.01.2026.pdf). The same annex was checked in S52 p16.
+- The scan is degraded, so every row is "hard to read". Each value matches the clear K-Electric Annex-C (3b) and the "Before" column of the S279 p9 table. Tesseract could not read this page.
+- Effective **01-01-2026**, to **V2 start (unclear, see §2)**.
+
+| Class | Slab or charge | Variable (Rs/kWh) | Fixed | Fixed unit | Confidence | Checked by owner |
+|---|---|---|---|---|---|---|
+| Lifeline | up to 50 units | 3.95 | — | — | hard to read | |
+| Lifeline | 51–100 units | 7.74 | — | — | hard to read | |
+| Protected | 1–100 units | 10.54 | — | — | hard to read | |
+| Protected | 101–200 units | 13.01 | — | — | hard to read | |
+| Unprotected | 1–100 units | 22.44 | — | — | hard to read | |
+| Unprotected | 101–200 units | 28.91 | — | — | hard to read | |
+| Unprotected | 201–300 units | 33.10 | — | — | hard to read | |
+| Unprotected | 301–400 units | 37.99 | 200 | Rs/consumer/month | hard to read | |
+| Unprotected | 401–500 units | 40.20 | 400 | Rs/consumer/month | hard to read | |
+| Unprotected | 501–600 units | 41.62 | 600 | Rs/consumer/month | hard to read | |
+| Unprotected | 601–700 units | 42.76 | 800 | Rs/consumer/month | hard to read | |
+| Unprotected | above 700 units | 47.69 | 1,000 | Rs/consumer/month | hard to read | |
+| ToU (≥5 kW) | peak | 46.85 | 1,000 | Rs/consumer/month | hard to read | |
+| ToU (≥5 kW) | off-peak | 40.53 | (one fixed charge for the connection) | — | hard to read | |
+
+### 3b. V1, K-Electric
+
+- Source: Annex-C, S52 p21, [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/01%20Jan/S.R.O.%2052%281%292026%20dated%2013.01.2026.pdf).
+- The page is clear. Effective **01-01-2026** (S52 p1), to V2 start.
+
+| Class | Slab or charge | Variable (Rs/kWh) | Fixed | Fixed unit | Confidence | Checked by owner |
+|---|---|---|---|---|---|---|
+| Lifeline | up to 50 units | 3.95 | — | — | clear | |
+| Lifeline | 50–100 units (as printed) | 7.74 | — | — | clear | |
+| Protected | 1–100 units | 10.54 | — | — | clear | |
+| Protected | 101–200 units | 13.01 | — | — | clear | |
+| Unprotected | 1–100 units | 22.44 | — | — | clear | |
+| Unprotected | 101–200 units | 28.91 | — | — | clear | |
+| Unprotected | 201–300 units | 33.10 | — | — | clear | |
+| Unprotected | 301–400 units | 37.99 | 200 | Rs/Con/M | clear | |
+| Unprotected | 401–500 units | 40.20 | 400 | Rs/Con/M | clear | |
+| Unprotected | 501–600 units | 41.62 | 600 | Rs/Con/M | clear | |
+| Unprotected | 601–700 units | 42.76 | 800 | Rs/Con/M | clear | |
+| Unprotected | above 700 units | 47.69 | 1,000 | Rs/Con/M | clear | |
+| ToU | peak | 46.85 | 1,000 | Rs/Con/M | clear | |
+| ToU | off-peak | 40.53 | (one fixed charge for the connection) | — | clear | |
+
+### 3c. V2, all 11 XWDISCOs
+
+- Source: Annex-A-1, S279 p15, [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/02%20Feb/S.R.O.%20279%281%292026%20dated%2012-02-2026.pdf).
+- The scan is blurred, so every row is "hard to read". Each value matches the clear K-Electric Annex-C (3d), the Motion table (S279 p6) and the Before/After table (S279 p9).
+- Effective **V2 start (unclear)**, to open.
+
+| Class | Slab or charge | Variable (Rs/kWh) | Fixed | Fixed unit | Confidence | Checked by owner |
+|---|---|---|---|---|---|---|
+| Lifeline | up to 50 units | 3.95 | — | — | hard to read | |
+| Lifeline | 51–100 units | 7.74 | — | — | hard to read | |
+| Protected | 1–100 units | 10.54 | 200 | Rs/kW/month (sanctioned load) | hard to read | |
+| Protected | 101–200 units | 13.01 | 300 | Rs/kW/month | hard to read | |
+| Unprotected | 1–100 units | 22.44 | 275 | Rs/kW/month | hard to read | |
+| Unprotected | 101–200 units | 28.91 | 300 | Rs/kW/month | hard to read | |
+| Unprotected | 201–300 units | 33.10 | 350 | Rs/kW/month | hard to read | |
+| Unprotected | 301–400 units | 36.46 | 400 | Rs/kW/month | hard to read | |
+| Unprotected | 401–500 units | 38.95 | 500 | Rs/kW/month | hard to read | |
+| Unprotected | 501–600 units | 40.22 | 675 | Rs/kW/month | hard to read | |
+| Unprotected | 601–700 units | 41.85 | 675 | Rs/kW/month | hard to read | |
+| Unprotected | above 700 units | 47.20 | 675 | Rs/kW/month | hard to read | |
+| ToU (≥5 kW) | peak | 46.85 | 675 | Rs/kW/month, on max(50% of sanctioned load, MDI) | hard to read | |
+| ToU (≥5 kW) | off-peak | 34.53 | (one fixed charge for the connection) | — | hard to read | |
+
+### 3d. V2, K-Electric
+
+- Source: Annex-C, S279 p20, [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/02%20Feb/S.R.O.%20279%281%292026%20dated%2012-02-2026.pdf).
+- The page is clear. Effective V2 start (unclear), to open.
+
+| Class | Slab or charge | Variable (Rs/kWh) | Fixed | Fixed unit | Confidence | Checked by owner |
+|---|---|---|---|---|---|---|
+| Lifeline | up to 50 units | 3.95 | — | — | clear | |
+| Lifeline | 50–100 units | 7.74 | — | — | clear | |
+| Protected | 1–100 units | 10.54 | 200 | Rs/kW/M | clear | |
+| Protected | 101–200 units | 13.01 | 300 | Rs/kW/M | clear | |
+| Unprotected | 1–100 units | 22.44 | 275 | Rs/kW/M | clear | |
+| Unprotected | 101–200 units | 28.91 | 300 | Rs/kW/M | clear | |
+| Unprotected | 201–300 units | 33.10 | 350 | Rs/kW/M | clear | |
+| Unprotected | 301–400 units | 36.46 | 400 | Rs/kW/M | clear | |
+| Unprotected | 401–500 units | 38.95 | 500 | Rs/kW/M | clear | |
+| Unprotected | 501–600 units | 40.22 | 675 | Rs/kW/M | clear | |
+| Unprotected | 601–700 units | 41.85 | 675 | Rs/kW/M | clear | |
+| Unprotected | above 700 units | 47.20 | 675 | Rs/kW/M | clear | |
+| ToU | peak | 46.85 | — | — | clear | |
+| ToU | off-peak | 34.53 | 675 | Rs/kW/M (printed on the off-peak line) | clear | |
+
+**Applicability to HAZECO and TESCO: clear.**
+
+- Annex-A of both decisions has separate "TESCO" and "HAZECO" columns (S279 p14).
+- D0112 is addressed to the CEOs of HAZECO and TESCO (S52 p3–4).
+- The GoP applicable rate in Annex-A-1 is one national uniform rate for "XWDISCOs".
+- S.R.O. numbers now confirmed (§0b): HAZECO is S.R.O. 43(I)/2026 (it amends S.R.O. 1167(I)/2025 of 01-07-2025), TESCO is S.R.O. 51(I)/2026.
+
+**DESCO**: not in either annex. Left out, as agreed.
+
+---
+
+## 4. Rules (exact source wording)
+
+| Rule | Exact wording | Source, PDF page | Confidence | Checked by owner |
+|---|---|---|---|---|
+| Previous-slab benefit, protected | "As per Authority's decision only protected residential consumers will be given the benefit of one previous slab." | Annex-A-1 note: S46 p16; S279 p15 | hard to read (small print; same text in both) | |
+| Previous-slab benefit, lifeline | "As per Authority's decision, residential life line consumer will not be given any slab benefit." | same | hard to read | |
+| Unprotected: no slab benefit | **No explicit wording.** Inferred from "only protected … will be given the benefit". Reading used in §7: all units billed at the single slab rate the month's total falls in. | inference | **derived rule** (accepted provisionally, §0; CSM example supports it, §0b) | |
+| Minimum charge | "Under tariff A-1, there shall be minimum monthly customer charge at the following rates even if no energy is consumed. For consumers where monthly Fixed charges are applicable, no minimum charges shall be applicable on such consumers, even if no energy is consumed. a) Single Phase Connections: Rs. 75/- per consumer per month b) Three Phase Connections: Rs. 150/- per consumer per month" | S46 p16 (V1); S279 p15 (V2) | hard to read ("75" clear; "150" partly cut in S52/S46, readable in S279) | |
+| Fixed-charge basis, non-ToU (V2) | "The fixed charges for Non-ToU domestic consumers shall be applicable based on the sanctioned load." | S279 p15 note; also S279 p6 Note 1 | clear (p6) | |
+| Fixed-charge basis, ToU (V2) | "The fixed charges for ToU domestic consumers shall be applicable based on 50% of the sanctioned load or MDI, whichever is higher." | S279 p15; p6 Note 2 | clear (p6) | |
+| ToU, MDI missing (Feb 2026 only) | "For the month of February 2026, for TOU domestic consumers, where MDI is not available, fixed charges shall be applicable based on 50% of the sanctioned load." | S279 p15 | hard to read | |
+| Who is ToU | Row "b) For Sanctioned load 5 kW & above — Time Of Use". Row "a) For Sanctioned load less than 5 kW" covers the slabs. | S46 p16; S279 p15 | hard to read | |
+| Fixed charges exclude lifeline | "the fixed charges for all domestic consumers, except lifeline consumers is being introduced/revised" (para 8); "fixed charges have been levied / revised on domestic consumers, other than lifeline consumers, ranging from Rs.200/kW/ month to Rs.675/kW/month" (para 19) | S279 p5, p12 | clear | |
+| Which slab's fixed charge applies | **Not stated.** Inference used in §7: the fixed charge of the slab row the month's consumption falls in. | — | **derived rule** (accepted provisionally, §0) | |
+| Protected eligibility (e.g. consumption limit over past months) | "≤ 200 kWh per month consistently for the past 6 months", non-ToU (§0b) | S46 p44 (Annex-V) | clear; **user confirms** status | |
+| Lifeline eligibility | Single phase, sanctioned load up to 1 kW, non-ToU, max of last 12 months and current month ≤ 100 units (§0b) | S46 p44 (Annex-V) | clear; **user confirms** status | |
+| Rounding (units, kW, rupees) | **Not found** in the notices, Annex-V or the CSM. App: exact values, each line rounded to the paisa, labelled derived rule. | — | **not found** | |
+| Mid-cycle tariff change (pro-rating) | **No rule found.** The only hint is the February 2026 note above. As agreed: no pro-rating; show both versions and say the rule is unconfirmed. | — | **not found** | |
+| ToU peak and off-peak hours | XWDISCOs: Dec–Feb 5–9 PM; Mar–May 6–10 PM; Jun–Aug 7–11 PM; Sep–Nov 6–10 PM (Annex-V, all 11 notices). KE: Apr–Oct 6:30–10:30 PM; Nov–Mar 6–10 PM (KE-TS). | §0b | clear; **no advice until the owner confirms** | |
+| Partial-month fixed charge, kW rounding | **Not found.** | — | **not found** | |
+
+---
+
+## 5. Adjustments billed on top of the base tariff
+
+| Adjustment | Rate | Unit | Billing months | Reference period | Exemptions (exact) | K-Electric? | Source, PDF page | Confidence | Checked by owner |
+|---|---|---|---|---|---|---|---|---|---|
+| FFCA | 2.86 | Rs/kWh | Dec-2026, Jan-2027, Feb-2027 | Oct, Nov, Dec 2026 respectively | "Shall be applicable to all the consumer categories of KE and XWDISCOs, except lifeline consumers, Electric Vehicle Charging Stations (EVCS) and pre-paid electricity consumers of all categories who opted for pre-paid tariff." (stated in DFCA10 for the Dec-2026 billing month; the S2353 order itself names no exemptions) | **Yes**: "the FFCA approved for XWDISCOs shall also be applicable on KE consumers, with same application period." | S2353 p14 para 33(i), p15 para 33(v); DFCA10 p9–10 para 31 | clear | |
+| FFCA charging basis | — | — | — | — | "FFCA shall be charged on units billed during the month in which FFCA is being applied." "FFCA shall be shown separately in the bills of consumers." | — | S2353 p14 | clear | |
+| Monthly FCA during the FFCA period | not charged | — | Dec-2026 – Feb-2027 | — | "the FCA determined by NEPRA shall not be recovered from consumers during the FFCA control period" | — | S2353 p14 para 33(iii) | clear | |
+| QTA Q3 CY2026 | 1.1948 | Rs/kWh | Dec-2026, Jan-2027, Feb-2027 | Q3 (Jul–Sep) CY2026 | "applicable to all consumer categories, except lifeline consumers, units billed for incremental consumption package, and prepaid consumers." | **Yes**: "shall also be billed to the consumers of K-Electric, except lifeline, …" | DQ3 p11–12 paras 26, 28 | clear. **Gazette notice found: S.R.O. 2356(I)/2026, 09-12-2026** (§0b), same rate, months and exemptions. | |
+| QTA Q2 CY2026 | 0.5194 | Rs/kWh | Sep, Oct, Nov 2026 | Q2 (Apr–Jun) CY2026 | same wording as Q3 | **Yes** | S1501 p1 paras 2–3 | clear | |
+| QTA Q1 CY2026 (S.R.O. 953(I)/2026), Q2 FY2025-26 (S.R.O. 459(I)/2026) and S.R.O. 80(I)/2026 | **not transcribed** | — | 2026 billing months before September | — | — | — | NEPRA listing only | **not found** (not read) | |
+| Monthly FCA, billing months Jan–Nov 2026 (FCA Nov-2025 … Sep-2026) | **not transcribed** | — | — | — | — | K-Electric: no 2026 KE-specific FCA decisions on NEPRA's KE page | 11 NEPRA decisions listed | **not found** (not read) | |
+| Debt Service Surcharge / PHL surcharge (domestic) | **unknown — not included, unconfirmed** (§0b: exists per the Ministry of Energy; no rate notification found) | — | — | — | D0112 para 20 only quotes a commentator: "DSS of Rs 3.23 /kWh". Whether it is a separate bill line or inside the GoP rate is **not confirmed**. | — | S52 p12 (comment, not a rate) | **not found** | |
+
+**Consequence for the app (owner decision 5):** for billing months before December 2026, FPA and QTA show as **"not included"**, never zero; earlier adjustments are not transcribed. For December 2026 to February 2027, FFCA and QTA are known, subject to owner approval.
+
+---
+
+## 6. Taxes, duties and fees
+
+| Item | Rule (exact) | Source, PDF page | Confidence | Checked by owner |
+|---|---|---|---|---|
+| Sales tax (GST) rate | s.3(1): "there shall be charged, levied and paid a tax known as sales tax at the rate of [eighteen] per cent of the value of— (a) taxable supplies made by a registered person …" | STA p28 | clear | |
+| GST base for electricity | s.2(46)(i): "in case of supply of electric power and gas by a distribution company, the total amount billed including price of electricity …, charges, rents, commissions and all duties and taxes local, provincial and federal but excluding the amount of late payment surcharge and the amount of sales tax" | STA p26 | clear. **But the base includes electricity duty and PTV fee, which are unconfirmed.** | |
+| Residential GST exemption | None found for residential consumers in general. **Tribal areas:** "Supplies of electricity, as made from the day of assent to the Constitution (Twenty-fifth Amendment) Act, 2018, till [30th June, 2026], to all residential and commercial consumers in tribal areas …" | STA p176 (Sixth Schedule) | hard to read (table layout). **Extension after 30-06-2026 not confirmed** (Finance Act 2026 not read). Affects TESCO. | |
+| Further tax (unregistered or non-active buyer) | s.3(1A): "further tax at the rate of [four] percent … provided that the Federal Government may, by notification … specify the taxable supplies in respect of which the further tax shall not be charged" | STA p28 | clear rule. **Whether it applies to domestic consumers is not found.** | |
+| Retailer tax via the bill (s.3(9)) | Applies to retailers only | STA (s.3(9)) | not applicable to residential | |
+| Income tax, s.235 (domestic) | s.235(1): advance tax "on the amount of electricity bill of a commercial or industrial or domestic consumer: Provided that … shall not apply to a domestic consumer … if his name appears on the Active Taxpayers' List." Rates: "(i) zero percent the amount of monthly bill is less than Rs.25,000; and (ii) 7.5% if the amount of monthly bill is Rs. 25,000 or more". Base: "electricity bill inclusive of sales tax and all incidental charges". | ITO p499 (s.235); p574 (First Schedule Part IV Div IV) | clear (layout interleaved with footnotes, wording intact) | |
+| Electricity duty (provincial) | XWDISCOs: no provincial notification found; PD-FAQ (undated) says 1.0%–1.5% of variable charges. K-Electric schedule: domestic 1.5% of variable charges. | PD-FAQ; KE-TS | **unconfirmed → not included** | |
+| PTV licence fee | PD-FAQ (undated): Rs 35 per domestic bill. S.R.O. 1358(I)/2025 (29-07-2025, on collection) not read. | PD-FAQ | **unconfirmed → not included** | |
+
+**Consequence:** the GST base includes duties and fees that are unconfirmed, so a full bill total cannot be confirmed. As instructed:
+
+- the app shows **"Estimated charges before taxes"**;
+- rupee budgets are disabled and unit budgets kept, unless the owner decides otherwise (see §10, question 3).
+
+---
+
+## 7. Hand-worked examples (V2 rates, December 2026 billing month)
+
+- Base rates come from §3c and §3d; the XWDISCO and K-Electric residential rates are identical.
+- Lines are computed exactly and shown to the paisa. The tax lines are illustrations only (see §6).
+
+### A. Protected, 150 units, sanctioned load 2 kW, single phase
+
+| Line | Working | Rs |
+|---|---|---|
+| Energy, first 100 units (one-previous-slab benefit) | 100 × 10.54 | 1,054.00 |
+| Energy, next 50 units | 50 × 13.01 | 650.50 |
+| Fixed charge (101–200 protected row) | 300 × 2 kW | 600.00 |
+| FFCA | 150 × 2.86 | 429.00 |
+| QTA Q3 | 150 × 1.1948 | 179.22 |
+| **Estimated charges before taxes** | | **2,912.72** |
+| Illustration only: GST 18% on the lines above | 2,912.72 × 0.18 | 524.29 (unconfirmed base) |
+| s.235 | bill < Rs 25,000 | 0.00 |
+
+### B. Unprotected, 350 units, sanctioned load 4 kW
+
+| Line | Working | Rs |
+|---|---|---|
+| Energy (no slab benefit: all units at the 301–400 rate) | 350 × 36.46 | 12,761.00 |
+| Fixed charge (301–400 row) | 400 × 4 kW | 1,600.00 |
+| FFCA | 350 × 2.86 | 1,001.00 |
+| QTA Q3 | 350 × 1.1948 | 418.18 |
+| **Estimated charges before taxes** | | **15,780.18** |
+| Illustration only: GST 18% | 15,780.18 × 0.18 | 2,840.43 |
+| s.235 | 18,620.61 < Rs 25,000 | 0.00 |
+
+The same 350 units under **V1** (January 2026), base only: 350 × 37.99 = 13,296.50, plus fixed Rs 200 per consumer = **13,496.50**. This is the "show both versions" display used when a cycle spans the V1 to V2 change.
+
+### C. Time-of-use, sanctioned load 8 kW, peak 120 units, off-peak 480 units, MDI 5 kW
+
+| Line | Working | Rs |
+|---|---|---|
+| Peak energy | 120 × 46.85 | 5,622.00 |
+| Off-peak energy | 480 × 34.53 | 16,574.40 |
+| Fixed charge | 675 × max(50% × 8 = 4, MDI 5) = 675 × 5 | 3,375.00 |
+| FFCA | 600 × 2.86 | 1,716.00 |
+| QTA Q3 | 600 × 1.1948 | 716.88 |
+| **Estimated charges before taxes** | | **28,004.28** |
+| Illustration only: GST 18% | 28,004.28 × 0.18 | 5,040.77 |
+| Illustration only: s.235, 7.5% (not on the ATL; bill ≥ 25,000) | 33,045.05 × 0.075 | 2,478.38 |
+
+This example works only from **separate peak and off-peak register readings** plus the **MDI**. The peak hours are unconfirmed, so the app cannot split a single register into peak and off-peak, and cannot advise on shifting load.
+
+### D. Lifeline, 80 units
+
+80 × 7.74 = **619.20**. No fixed charge, FFCA or QTA (lifeline is exempt). The minimum charge of Rs 75 (single phase) is below this, so it does not apply.
+
+---
+
+## 8. Hard-to-read numbers and pass differences
+
+Pass 1 = my visual reading of the rendered image. Pass 2 = Tesseract. Ref = another official table with the same figure.
+
+| # | Item | Pass 1 | Pass 2 | Ref | Resolution |
+|---|---|---|---|---|---|
+| 1 | V1 Annex-A-1 (S46 p16, S52 p16), whole residential block | values as in §3a | unreadable (noise) | Annex-C S52 p21 (clear); S279 p9 "Before" column | Taken from pass 1, which agrees with both refs. Marked **hard to read**. |
+| 2 | V1 KE 301–400 | 37.99 | 37.95 | S279 p9 "Before" 37.99; D0112 text layer "37.00" | 37.99 |
+| 3 | V1 KE ToU off-peak | 40.53 | "4053" | D0112 text layer 40.53 | 40.53 |
+| 4 | V1 KE 601–700 fixed | 800 | "8Q0" | S279 p9 "Before" 800 | 800 |
+| 5 | V1 601–700 variable | 42.76 | 42.76 (KE) | D0112 text layer shows "43.76" in A-1 and 42.76 in Annex-C | 42.76; the text-layer 43.76 is a scanner OCR error |
+| 6 | V1 A-1 ToU off-peak fixed (XWDISCO) | (one charge, 1,000) | — | Annex-C | hard to read |
+| 7 | V2 KE up to 50 (lifeline) | 3.95 | 1.95 | S279 p6 and p9: 3.95 | 3.95 |
+| 8 | V2 KE 101–200 unprotected, fixed | 300 | 200 | S279 p6 300; p9 300; S279 p14 Annex-A 300 | 300 |
+| 9 | V2 KE 101–200 unprotected, variable | 28.91 | "28191" | p9 28.91 | 28.91 |
+| 10 | V2 KE ToU peak | 46.85 | 45.85 | S279 p6 46.85; p9 cross-check | 46.85 |
+| 11 | V2 KE 501–700 fixed | 675 | "E75" / "B75" | p6, p9: 675 | 675 |
+| 12 | V2 Annex-A-1 (S279 p15), whole residential block | values as in §3c | unreadable (noise) | Annex-C p20; p6; p9 | Taken from pass 1. Marked **hard to read**. |
+| 13 | V2 Motion table (S279 p6), several cells | values as in §3c | partly garbled (e.g. "15.44", "33.40", "50") | p20, p9 | Pass 1 agrees with p20 and p9 |
+| 14 | Minimum charge, three-phase | Rs 150 | — | cut off in S52 p16; readable in S279 p15 | hard to read |
+| 15 | Prepaid residential rates (V1 48.13? / V2 42.12?) | unclear | — | — | **Not used** (prepaid is out of scope) |
+| 16 | S2353 notification number | 2353 | text layer "-c3" (handwritten) | NEPRA listing "S.R.O. 2353(I)/2026" | 2353 from the listing |
+
+**Weighted ToU average** in S279 p9: "41.84 → 37.09". These are averages for presentation, not billing rates, and are **not used**.
+
+---
+
+## 9. Data model as built (Part B, no rates loaded)
+
+Migrations `20261224000100`–`000300` (see [database.md](database.md)):
+
+1. **`tariff_sources`**: title, `https` URL, issuer, notification number and date, date checked.
+2. **`tariff_versions`**: one per provider and category (V1 and V2 are separate rows for each of the 12
+   providers); `[effective_from, effective_to)`; `effective_from_basis` (`stated` / `derived`, shown as a
+   derived rule); minimum charges per phase; `status` `draft` → `approved` (with `approved_at`,
+   `approved_by`) → `withdrawn`. Approved rows are frozen; approved versions cannot overlap.
+3. **`tariff_charges`**: `rate_class` (`lifeline`, `protected`, `unprotected`, `time_of_use`), register,
+   `slab_method` (`telescopic` for protected; `whole_slab` for lifeline and unprotected), unit range,
+   energy rate, fixed charge with `fixed_charge_basis` (`none`, `per_connection_month` V1,
+   `per_kw_sanctioned` V2 non-ToU, `per_kw_billing_demand` + `billing_demand_share` 0.5 for V2 ToU),
+   source page.
+4. **`tariff_adjustments`** + providers: kind (`fuel_charges_adjustment` for FCA/FFCA,
+   `quarterly_adjustment`), Rs/kWh, billing months, exemptions (`lifeline`, `prepaid`, `ev_charging`,
+   `incremental_package`), status.
+5. **`tax_rules`** + provider exclusions: `treatment` `estimate` (sales tax, on the charges shown),
+   `not_included` (electricity duty, PTV fee, DSS, further tax), `note_only` (s.235, with its threshold);
+   TESCO excluded from sales tax.
+6. **Connection**: reuses `sanctioned_load_kw` and `meter_type`; new `residential_status` (+ confirmation
+   time; user-confirmed), `residential_status_hint` (from retired sub-categories, never used),
+   `is_prepaid`, `has_net_metering`. Time of use stays on the meter (`metering_mode`).
+7. **Bill**: new `mdi_kw`.
+
+Not built (by instruction): ATL flag, forecast, budget.
+
+## 10. Questions for the owner (open)
+
+1. **Approve the rates** in §3, row by row ("Checked by owner"), and the adjustments in §5. Nothing is loaded until then.
+2. **Long periods:** pro-rate to the days of the billing month (Annex-V wording, current choice) or to 30 days (CSM examples)?
+3. **Peak hours** (§0b): confirm, so ToU advice can be considered later.
+4. **Electricity duty, PTV fee, DSS, further tax**: the official sources found are undated or contradictory (§0b). Rupee budgets stay off until each is confirmed as charged or not.
+5. **TESCO sales tax**: the Sixth Schedule exemption ran "till 30th June, 2026"; the Finance Act 2026 was not read.
+6. **Annex-B-1 (about 13-01-2027)** and CY2027 rebasing: still open (§2).
+
+Answered in the Step 2 review: V2 start date, the two inferences, GST display, ToU estimates, earlier adjustments, seed versus migration (providers are now delivered by migration 0014; tariffs will be too).
