@@ -8,6 +8,7 @@ import type { TariffData } from "@/domain/tariffs/types";
 // SYNTHETIC rates only (src/data/mock/synthetic-tariffs.ts). No real tariff appears in this file.
 const LESCO = "b1000000-0000-4000-8000-000000000001";
 const TESCO = "b1000000-0000-4000-8000-000000000011";
+const K_ELECTRIC = "b1000000-0000-4000-8000-000000000002";
 const RESIDENTIAL = "c1000000-0000-4000-8000-000000000001";
 
 const data = syntheticTariffData();
@@ -260,7 +261,7 @@ describe("estimate engine: February 2026 (a version whose start date is uncertai
       ["SYNTHETIC-B", "in_force"],
     ]);
     expect(o.uncertainStarts).toEqual([{ versionCode: "SYNTHETIC-B", from: "2026-02-01", until: "2026-03-01", previousVersionCode: "SYNTHETIC-A" }]);
-    expect(o.multipleVersionsNote).toMatch(/SYNTHETIC-B started on a day between 2026-02-01 and 2026-02-28/);
+    expect(o.multipleVersionsNote).toMatch(/SYNTHETIC-B started on a day between 1 Feb 2026 and 28 Feb 2026/);
     expect(o.multipleVersionsNote).toMatch(/never blended/);
     expect(o.coverage).toBeNull();
     // Each version uses only its own rates: A has no fixed charge at 150 units, B does.
@@ -319,7 +320,7 @@ describe("estimate engine: a period crossing the end of the last approved tariff
     ]);
     expect(e.chargesBeforeTaxesPaisa).toBe(75_667);
     expect(e.derivedRules).toContain("partial_coverage");
-    expect(o.notIncluded[0]).toMatchObject({ code: "UNCOVERED_2027-01-13", label: "Usage from 2027-01-13 to 2027-01-22 (10 days, about 50 units)" });
+    expect(o.notIncluded[0]).toMatchObject({ code: "UNCOVERED_2027-01-13", label: "Usage from 13 Jan 2027 to 22 Jan 2027 (10 days, about 50 units)" });
     expect(o.notIncluded[0].reason).toMatch(/no approved tariff covers these dates/);
   });
 
@@ -332,8 +333,93 @@ describe("estimate engine: a period crossing the end of the last approved tariff
     expect(estimateBill(data, input({ period: { start: "2027-02-01", end: "2027-03-01" }, billingMonth: "2027-03" }))).toMatchObject({
       status: "unavailable",
       reason: "no_approved_tariff",
-      message: expect.stringMatching(/from 2027-02-01 to 2027-02-28/),
+      message: expect.stringMatching(/from 1 Feb 2027 to 28 Feb 2027/),
     });
+  });
+});
+
+describe("estimate engine: a partly covered cycle takes its slab and status from the WHOLE cycle", () => {
+  // 28 days, 2027-01-05 to 2027-02-02, billed in February (28 days: not a long period, nothing pro-rated).
+  // SYNTHETIC-B (LESCO) covers only 2027-01-05..2027-01-12: 8 of 28 days.
+  const period = { period: { start: "2027-01-05", end: "2027-02-02" }, billingMonth: "2027-02" };
+
+  it("prices 210 units in the 201–300 slab, then keeps 8/28 — never the lower slab of the covered share (60 units)", () => {
+    const o = estimated(estimateBill(data, input({ ...period, ...units("210") })));
+    expect(o.coverage).toMatchObject({ periodDays: 28, coveredDays: 8, missing: [{ from: "2027-01-13", to: "2027-02-02", days: 20, approxUnits: "150" }] });
+    const e = only(o);
+    expect(e.billedUnits).toBe("210");
+    expect(e.lines.map((l) => [l.kind, l.label, l.quantity, l.rate, l.amountPaisa])).toEqual([
+      ["energy", "Energy (201–300 units)", "210", "7.00", 42_000], // 210 × 7.00 × 8/28
+      ["fixed", "Fixed charge (sanctioned load)", "2", "90.00", 5_143], // 2 × 90.00 × 8/28
+    ]);
+    expect(e.chargesBeforeTaxesPaisa).toBe(47_143);
+    // Pricing the covered share (60 units) on its own would use 0–100 units: 60 × 5.00 + 2 × 70.00 = Rs 440.00.
+    expect(e.chargesBeforeTaxesPaisa).not.toBe(44_000);
+  });
+
+  it("a protected user with 210 units in the cycle is priced as unprotected, though the covered share is only 60 units", () => {
+    const e = only(estimateBill(data, input({ ...period, ...units("210") }, { residentialStatus: "protected" })));
+    expect(e.rateClass).toBe("unprotected");
+    expect(e.derivedRules).toEqual(expect.arrayContaining(["protected_above_limit", "partial_coverage"]));
+    expect(e.chargesBeforeTaxesPaisa).toBe(47_143);
+  });
+
+  it("a protected user with 190 units stays protected, with both telescopic blocks, reduced to 8/28", () => {
+    const e = only(estimateBill(data, input({ ...period, ...units("190") }, { residentialStatus: "protected" })));
+    expect(e.rateClass).toBe("protected");
+    expect(e.lines.map((l) => [l.label, l.quantity, l.amountPaisa])).toEqual([
+      ["Energy (0–100 units)", "100", 8_571],
+      ["Energy (101–200 units)", "90", 10_286],
+      ["Fixed charge (sanctioned load)", "2", 3_429],
+    ]);
+  });
+});
+
+describe("estimate engine: K-Electric is not cut off where Annex-B-1 would begin", () => {
+  const crossing = { period: { start: "2026-12-24", end: "2027-01-23" }, billingMonth: "2027-01" };
+
+  it("covers every day after 2027-01-13 for K-Electric (its V2 is open-ended)", () => {
+    const o = estimated(estimateBill(data, input({ ...crossing, providerId: K_ELECTRIC })));
+    expect(o.coverage).toBeNull();
+    expect(o.notIncluded.some((i) => i.code.startsWith("UNCOVERED_"))).toBe(false);
+    expect(only(o)).toMatchObject({ version: { code: "SYNTHETIC-B", effectiveTo: null }, chargesBeforeTaxesPaisa: 113_500 });
+  });
+
+  it("while an XWDISCO (LESCO) on the same dates shows the gap", () => {
+    const o = estimated(estimateBill(data, input(crossing)));
+    expect(o.coverage).toMatchObject({ coveredDays: 20, missing: [{ from: "2027-01-13" }] });
+  });
+
+  it("stores the end date for every XWDISCO and none for K-Electric", () => {
+    const ends = new Map(data.versions.filter((v) => v.code === "SYNTHETIC-B").map((v) => [v.providerId, v.effectiveTo]));
+    expect(ends.get(K_ELECTRIC)).toBeNull();
+    for (const [providerId, end] of ends) if (providerId !== K_ELECTRIC) expect(end).toBe("2027-01-13");
+  });
+});
+
+describe("estimate engine: versions with identical results are shown once", () => {
+  it("one card naming both versions when the lines and total are the same", () => {
+    // Lifeline rates and the absence of fixed charges are the same in SYNTHETIC-A and -B.
+    const o = estimated(
+      estimateBill(
+        data,
+        input({ period: { start: "2026-02-02", end: "2026-02-28" }, billingMonth: "2026-03", ...units("80") }, { residentialStatus: "lifeline", sanctionedLoadKw: "1.00" }),
+      ),
+    );
+    expect(o.estimates).toHaveLength(1);
+    const e = o.estimates[0];
+    expect([e.version.code, ...e.sameAs.map((s) => s.version.code)]).toEqual(["SYNTHETIC-A", "SYNTHETIC-B"]);
+    expect(e.sameAs[0].shownBecause).toBe("in_force");
+    expect(e.lines.map((l) => [l.label, l.amountPaisa])).toEqual([["Energy (51–100 units)", 16_000]]);
+    expect(e.derivedRules).toContain("effective_date_derived");
+    expect(o.multipleVersionsNote).toMatch(/SYNTHETIC-A and SYNTHETIC-B give the same lines and total for it, so one estimate is shown/);
+    expect(o.multipleVersionsNote).not.toMatch(/separately/);
+  });
+
+  it("two cards when they differ", () => {
+    const o = estimated(estimateBill(data, input({ period: { start: "2026-02-02", end: "2026-02-28" }, billingMonth: "2026-03" })));
+    expect(o.estimates).toHaveLength(2);
+    expect(o.estimates.every((e) => e.sameAs.length === 0)).toBe(true);
   });
 });
 

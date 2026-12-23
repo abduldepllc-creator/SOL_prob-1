@@ -45,8 +45,8 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     title: "Plan",
     items: [
-      { href: "/forecast", label: "Forecast", icon: TrendingUp, available: false, description: "See expected units and a bill range before the official bill arrives." },
-      { href: "/budget", label: "Budget coach", icon: WalletCards, available: false, description: "Set a monthly budget and get a daily unit allowance." },
+      { href: "/forecast", label: "Forecast", icon: TrendingUp, available: true, description: "Expected units for the current cycle (low, likely, high) and estimated charges before taxes for each." },
+      { href: "/budget", label: "Unit budget", icon: WalletCards, available: true, description: "A units budget per billing cycle, with the daily units to stay within it." },
       { href: "/simulator", label: "Energy simulator", icon: Calculator, available: false, description: "Estimate appliance usage and explore what-if scenarios." },
     ],
   },

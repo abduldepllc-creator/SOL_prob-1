@@ -1,5 +1,6 @@
 import type { AuthRepository } from "./auth-repository";
 import type { BillFilter, BillRepository } from "./bill-repository";
+import type { BudgetRepository } from "./budget-repository";
 import type { ConnectionRepository } from "./connection-repository";
 import type { DocumentRepository } from "./document-repository";
 import type { MeterRepository } from "./meter-repository";
@@ -11,6 +12,7 @@ export type {
   AuthRepository,
   BillFilter,
   BillRepository,
+  BudgetRepository,
   DocumentRepository,
   ReadingRepository,
   ConnectionRepository,
@@ -33,4 +35,5 @@ export interface Repositories {
   readings: ReadingRepository;
   bills: BillRepository;
   documents: DocumentRepository;
+  budgets: BudgetRepository;
 }

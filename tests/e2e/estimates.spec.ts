@@ -105,7 +105,7 @@ test("estimate a cycle: confirm status, enter a start, February under both versi
 
 });
 
-test("dashboard card leads to the estimate, and a 5 kW connection without peak readings is refused with next steps", async ({ page }) => {
+test("dashboard card leads to the demo Home estimate, whose bill and readings agree", async ({ page }) => {
   await signIn(page);
   const card = page.getByTestId("dashboard-estimate-link").filter({ visible: true });
   await expect(card).toBeVisible();
@@ -113,13 +113,14 @@ test("dashboard card leads to the estimate, and a 5 kW connection without peak r
   await expect(page).toHaveURL(/\/estimate$/);
   const v = visible(page);
   await expect(v.testId("synthetic-rates-banner")).toBeVisible();
+  // The cycle starts at the last demo bill's printed reading, and the demo readings after it are higher.
   await expect(v.testId("cycle-summary")).toContainText("Present reading on your");
+  await expect(page.getByText(/do not agree/).filter({ visible: true })).toHaveCount(0);
   await v.button("Show estimate").click();
-  const refusal = v.testId("estimate-refusal");
-  await expect(refusal).toHaveAttribute("data-reason", "needs_time_of_use_readings");
-  await expect(refusal).toContainText("Peak and off-peak readings needed");
-  await expect(refusal.getByRole("link", { name: "Correct meter settings" })).toBeVisible();
-  await expect(refusal.getByRole("link", { name: "Edit connection" })).toBeVisible();
+  // The demo seed follows the real date, so the result depends on the run date: an estimate while the synthetic
+  // tariff covers the cycle, or the "no approved tariff" refusal after it. Never a reading conflict.
+  await expect(v.testId("estimate-result").or(v.testId("estimate-refusal"))).toBeVisible();
+  await expect(v.testId("estimate-refusal").filter({ hasText: /do not agree/ })).toHaveCount(0);
 });
 
 test("tariffs page is read-only reference with sources, peak hours and the synthetic warning", async ({ page }) => {

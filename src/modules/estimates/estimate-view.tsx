@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDecimal } from "@/domain/shared/decimal";
-import { DERIVED_RULES, lastDay, type EstimateLine, type EstimateOutcome, type UnavailableReason, type VersionEstimate } from "@/domain/tariffs/estimate";
+import { DERIVED_RULES, lastDay, type EstimateLine, type EstimateVersionRef, type EstimateOutcome, type UnavailableReason, type VersionEstimate } from "@/domain/tariffs/estimate";
 import { formatDate } from "@/lib/utils/format";
 import { formatRupees } from "@/lib/utils/money";
 
@@ -28,11 +28,18 @@ function quantityText(l: EstimateLine) {
   return `${qty} × Rs ${l.rate}${share}`;
 }
 
-function versionDates(e: VersionEstimate) {
-  const v = e.version;
+function versionDates(v: EstimateVersionRef["version"]) {
   const to = v.effectiveTo ? `to ${formatDate(lastDay({ from: v.effectiveFrom, to: v.effectiveTo }))}` : "until replaced";
-  return `In force from ${formatDate(v.effectiveFrom)} ${to}`;
+  const uncertain = v.effectiveFromUncertainUntil
+    ? `. Exact start unknown: some day from ${formatDate(v.effectiveFrom)} to ${formatDate(lastDay({ from: v.effectiveFrom, to: v.effectiveFromUncertainUntil }))}`
+    : "";
+  return `In force from ${formatDate(v.effectiveFrom)} ${to}${uncertain}`;
 }
+
+const SHOWN_BECAUSE: Record<EstimateVersionRef["shownBecause"], string> = {
+  in_force: "in force in this period",
+  start_uncertain: "shown because its start date is uncertain",
+};
 
 /** The covered dates, when approved tariffs do not cover the whole period. */
 function coveredText(outcome: Estimated): string | null {
@@ -93,25 +100,42 @@ export function EstimateResult({ outcome, synthetic }: { outcome: Estimated; syn
 
 function VersionCard({ estimate: e, synthetic, covered }: { estimate: VersionEstimate; synthetic: boolean; covered: string | null }) {
   const derived = e.derivedRules.filter((r) => r !== "rounding");
+  const all: EstimateVersionRef[] = [e, ...e.sameAs];
+  const codes = all.map((v) => v.version.code);
+  const sources = all.map((v) => v.source).filter((src, i, list): src is NonNullable<typeof src> => src !== null && list.findIndex((x) => x?.id === src.id) === i);
   return (
     <Card className="shadow-card" data-testid="version-estimate">
       <CardHeader>
         <div className="flex flex-wrap items-center gap-2">
-          <CardTitle className="text-base font-semibold">Tariff {e.version.code}</CardTitle>
-          {e.shownBecause === "start_uncertain" ? (
+          <CardTitle className="text-base font-semibold">{e.sameAs.length ? `Tariffs ${codes.join(" and ")}` : `Tariff ${e.version.code}`}</CardTitle>
+          {e.sameAs.length ? (
+            <Badge variant="muted">Same result under {all.length} versions</Badge>
+          ) : e.shownBecause === "start_uncertain" ? (
             <Badge variant="warning">Shown because the start date is uncertain</Badge>
           ) : (
             <Badge variant="muted">In force in this period</Badge>
           )}
           {synthetic ? <SyntheticBadge /> : null}
         </div>
-        <CardDescription>
-          {versionDates(e)}
-          {e.version.effectiveFromUncertainUntil
-            ? `. Exact start unknown: some day from ${formatDate(e.version.effectiveFrom)} to ${formatDate(lastDay({ from: e.version.effectiveFrom, to: e.version.effectiveFromUncertainUntil }))}`
-            : ""}
-          . {RATE_CLASS_LABELS[e.rateClass]}.
-        </CardDescription>
+        {e.sameAs.length ? (
+          <div className="space-y-1 text-sm text-muted-foreground">
+            <p data-testid="same-result-note">
+              {codes.join(" and ")} give the same lines and the same total for this period, so they are shown as one estimate.
+            </p>
+            <ul className="list-disc pl-5">
+              {all.map((v) => (
+                <li key={v.version.id}>
+                  {v.version.code}: {SHOWN_BECAUSE[v.shownBecause]}. {versionDates(v.version)}.
+                </li>
+              ))}
+            </ul>
+            <p>{RATE_CLASS_LABELS[e.rateClass]}.</p>
+          </div>
+        ) : (
+          <CardDescription>
+            {versionDates(e.version)}. {RATE_CLASS_LABELS[e.rateClass]}.
+          </CardDescription>
+        )}
       </CardHeader>
       <CardContent className="space-y-4">
         <div>
@@ -199,20 +223,20 @@ function VersionCard({ estimate: e, synthetic, covered }: { estimate: VersionEst
           </ul>
         ) : null}
 
-        {e.source ? (
-          <div className="rounded-lg bg-muted/60 px-3 py-2 text-[0.8125rem]" data-testid="estimate-source">
+        {sources.map((source) => (
+          <div key={source.id} className="rounded-lg bg-muted/60 px-3 py-2 text-[0.8125rem]" data-testid="estimate-source">
             <p>
               Source:{" "}
-              <a href={e.source.url} target="_blank" rel="noopener noreferrer" className="font-medium text-primary hover:underline">
-                {e.source.title}
+              <a href={source.url} target="_blank" rel="noopener noreferrer" className="font-medium text-primary hover:underline">
+                {source.title}
                 <ExternalLink className="ml-1 inline size-3" aria-hidden="true" />
               </a>
-              {e.source.notificationNumber ? ` · ${e.source.notificationNumber}` : ""}
-              {e.source.notificationDate ? `, ${formatDate(e.source.notificationDate)}` : ""}
+              {source.notificationNumber ? ` · ${source.notificationNumber}` : ""}
+              {source.notificationDate ? `, ${formatDate(source.notificationDate)}` : ""}
             </p>
-            <p className="text-muted-foreground">Rates last checked: {formatDate(e.source.checkedOn)}</p>
+            <p className="text-muted-foreground">Rates last checked: {formatDate(source.checkedOn)}</p>
           </div>
-        ) : null}
+        ))}
       </CardContent>
     </Card>
   );

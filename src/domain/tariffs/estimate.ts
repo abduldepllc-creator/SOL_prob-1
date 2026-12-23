@@ -1,7 +1,7 @@
 import type { MeterType, MeteringMode, ResidentialStatus } from "@/domain/connections/types";
 import type { TariffSector } from "@/domain/providers/types";
 import { formatPaisa, toPaisa } from "@/domain/shared/money";
-import { addDays, daysBetween, firstOfMonth, isDateKey, isMonthKey, type DateKey, type MonthKey } from "@/domain/shared/time";
+import { addDays, daysBetween, firstOfMonth, formatDayKey, isDateKey, isMonthKey, type DateKey, type MonthKey } from "@/domain/shared/time";
 
 import {
   add,
@@ -25,6 +25,7 @@ import type {
   TariffCharge,
   TariffData,
   TariffRateClass,
+  TariffSlabMethod,
   TariffSource,
   TariffVersion,
   TaxRule,
@@ -150,11 +151,20 @@ export interface UncertainStart {
   previousVersionCode: string | null;
 }
 
-export interface VersionEstimate {
+export interface EstimateVersionRef {
   version: { id: string; code: string; effectiveFrom: DateKey; effectiveTo: DateKey | null; effectiveFromUncertainUntil: DateKey | null };
   /** in_force: the version is in force on days of the period; start_uncertain: shown because a start date is unknown. */
   shownBecause: "in_force" | "start_uncertain";
   source: TariffSource | null;
+}
+
+export interface VersionEstimate extends EstimateVersionRef {
+  /**
+   * Other versions that give exactly the same lines, total and sales tax for
+   * this period. They are shown as one estimate with a note naming every
+   * version; versions that differ always get their own estimate.
+   */
+  sameAs: EstimateVersionRef[];
   /** Rate class the lines use (protected above 200 units uses unprotected). */
   rateClass: TariffRateClass;
   lines: EstimateLine[];
@@ -536,6 +546,7 @@ function estimateVersion(ctx: Context, candidate: Candidate, billed: Billed, car
     },
     shownBecause: candidate.shownBecause,
     source: sourceOf(data, version.sourceId),
+    sameAs: [],
     rateClass,
     lines,
     chargesBeforeTaxesPaisa,
@@ -596,7 +607,7 @@ export function estimateBill(dataIn: TariffData, input: EstimateInput): Estimate
   if (coverage.coveredDays === 0) {
     return unavailable(
       "no_approved_tariff",
-      `No approved tariff is available for this provider from ${input.period.start} to ${addDays(input.period.end, -1)} yet.`,
+      `No approved tariff is available for this provider from ${formatDayKey(input.period.start)} to ${formatDayKey(addDays(input.period.end, -1))} yet.`,
     );
   }
   const { candidates, uncertainStarts } = candidatesFor(all, input);
@@ -657,33 +668,97 @@ export function estimateBill(dataIn: TariffData, input: EstimateInput): Estimate
   for (const gap of coverage.missing) {
     notIncluded.unshift({
       code: `UNCOVERED_${gap.from}`,
-      label: `Usage from ${gap.from} to ${lastDay(gap)} (${gap.days} days, about ${gap.approxUnits} units)`,
+      label: `Usage from ${formatDayKey(gap.from)} to ${formatDayKey(lastDay(gap))} (${gap.days} days, about ${gap.approxUnits} units)`,
       reason: "Not included: no approved tariff covers these dates yet. The estimate is for the covered days only.",
     });
   }
 
+  // Versions that give exactly the same result are shown once, naming every version.
+  const shown = mergeIdentical(estimates);
+  const cardOf = (code: string) => shown.findIndex((e) => e.version.code === code || e.sameAs.some((s) => s.version.code === code));
+
   let multipleVersionsNote: string | null = null;
   if (uncertainStarts.length > 0) {
     multipleVersionsNote = uncertainStarts
-      .map(
-        (u) =>
-          `${u.versionCode} started on a day between ${u.from} and ${addDays(u.until, -1)}; the notification gives no start date. ` +
-          `This period touches those dates, so it is shown under ${u.previousVersionCode ?? "the previous version"} and ${u.versionCode} separately. ` +
-          `Your bill follows one of them; they are never blended.`,
-      )
+      .map((u) => {
+        const previous = u.previousVersionCode ?? "the previous version";
+        const window = `${u.versionCode} started on a day between ${formatDayKey(u.from)} and ${formatDayKey(addDays(u.until, -1))}; the notification gives no start date. `;
+        const same = u.previousVersionCode !== null && cardOf(u.previousVersionCode) === cardOf(u.versionCode);
+        return same
+          ? window + `This period touches those dates, but ${previous} and ${u.versionCode} give the same lines and total for it, so one estimate is shown.`
+          : window +
+              `This period touches those dates, so it is shown under ${previous} and ${u.versionCode} separately. ` +
+              `Your bill follows one of them; they are never blended.`;
+      })
       .join(" ");
   } else if (estimates.length > 1) {
-    multipleVersionsNote = "This period falls under more than one tariff version. No rule for splitting a period was found, so the estimate is shown under each version.";
+    multipleVersionsNote =
+      shown.length === 1
+        ? `This period falls under ${estimates.map((e) => e.version.code).join(" and ")}. They give the same lines and total for it, so one estimate is shown.`
+        : "This period falls under more than one tariff version. No rule for splitting a period was found, so the estimate is shown under each version.";
   }
 
   return {
     status: "estimated",
-    estimates,
+    estimates: shown,
     notIncluded,
     multipleVersionsNote,
     coverage: share ? coverage : null,
     uncertainStarts,
   };
+}
+
+/** What must match for two versions to be shown as one estimate. */
+function resultSignature(e: VersionEstimate): string {
+  return JSON.stringify([
+    e.rateClass,
+    e.billedUnits,
+    e.carriedForwardUnits,
+    e.chargesBeforeTaxesPaisa,
+    e.atLeast,
+    e.salesTax && [e.salesTax.ratePercent, e.salesTax.amountPaisa],
+    e.lines.map((l) => [l.kind, l.label, l.quantity, l.unit, l.rate, l.amountPaisa, l.atLeast ?? false, l.share ?? null]),
+  ]);
+}
+
+/** One estimate per distinct result; the later versions with the same result are listed under sameAs. */
+function mergeIdentical(estimates: VersionEstimate[]): VersionEstimate[] {
+  const out: VersionEstimate[] = [];
+  const bySignature = new Map<string, VersionEstimate>();
+  for (const e of estimates) {
+    const key = resultSignature(e);
+    const first = bySignature.get(key);
+    if (!first) {
+      bySignature.set(key, e);
+      out.push(e);
+      continue;
+    }
+    first.sameAs.push({ version: e.version, shownBecause: e.shownBecause, source: e.source });
+    for (const rule of e.derivedRules) if (!first.derivedRules.includes(rule)) first.derivedRules.push(rule);
+    for (const note of e.notes) if (!first.notes.includes(note)) first.notes.push(note);
+  }
+  return out;
+}
+
+/**
+ * Slab limits of the approved version in force on a day, for neutral "near a
+ * slab" notes. Null when there is no approved version or no usable slabs.
+ */
+export function slabLimits(
+  data: TariffData,
+  q: { providerId: string; categoryId: string; rateClass: TariffRateClass; day: DateKey },
+): { limits: number[]; method: TariffSlabMethod } | null {
+  const version = data.versions.find(
+    (v) =>
+      v.status === "approved" &&
+      v.providerId === q.providerId &&
+      v.tariffCategoryId === q.categoryId &&
+      v.effectiveFrom <= q.day &&
+      (v.effectiveTo === null || q.day < v.effectiveTo),
+  );
+  const rows = version ? slabs(version, q.rateClass, "total") : null;
+  if (!rows) return null;
+  return { limits: rows.filter((r) => r.toUnits !== null).map((r) => Number(r.toUnits)), method: rows[0].slabMethod };
 }
 
 function notIncludedFor(data: TariffData, input: EstimateInput): NotIncludedItem[] {

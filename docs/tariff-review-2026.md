@@ -4,7 +4,9 @@
 **Step 2 review (2026-12-24): approved to continue; real rates NOT approved.** The owner's decisions are in §0,
 the extra research pass (Part A) in §0b.
 **Round 3 (2026-12-24): OWNER RATE CHECK NOT DONE.** Step 3 (loading real rates) was skipped. The Step 1 answers are in
-§0c, the proposal for the missing charges in §11. No rate from this document is loaded anywhere: the database tables
+§0c, the proposal for the missing charges in §11.
+**Round 4 (2026-12-24): OWNER RATE CHECK NOT DONE.** Real rates were not loaded. Step 1 answers (K-Electric, partly covered
+cycles, V3 still draft) are in §0d; the forecast and unit budget are described in [forecast.md](forecast.md). No rate from this document is loaded anywhere: the database tables
 exist but are empty, and local development uses obviously synthetic rates.
 Every row carries an empty "Checked by owner" column. Rates read from scanned pages count as draft OCR output, even where the scan is clear.
 
@@ -211,6 +213,65 @@ side by side. In every one, as far as the scans can be read, these are identical
 
 ---
 
+## 0d. Round 4: Step 1 answers (2026-12-24)
+
+**OWNER RATE CHECK: NOT DONE.** Step 2 (loading real rates) was skipped again. No rate is loaded anywhere; the worked-example
+tests stay skipped. The app still runs on synthetic rates.
+
+### 1. K-Electric and the 13-01-2027 end date
+
+- Annex-B-1 is in the XWDISCO notifications only. D0112 para 26 gives K-Electric its own Annex-C, and no official source
+  found gives K-Electric a PYA-removal date.
+- **Stored:** V2 for K-Electric has **no end date** (`effective_to` null, "to open"). V2 ends on 13-01-2027 (derived)
+  for the eleven XWDISCOs only, where V3 follows.
+- The synthetic data mirrors this (`K_ELECTRIC_PROVIDER_ID`, `XWDISCO_V2_END` in `src/data/mock/synthetic-tariffs.ts`).
+- **Tests** (`tests/unit/domain/tariff-estimate.test.ts`, "K-Electric"): a K-Electric cycle from 24-12-2026 to
+  23-01-2027 is fully covered by V2 with no gap; the same dates for LESCO show the uncovered days after 13-01-2027;
+  every XWDISCO's V2 ends on 13-01-2027.
+- Noted for the owner, nothing changed: S.R.O. 1643(I)/2026 (23-09-2026) para 3 says K-Electric consumers "will be
+  charged tariff as applicable to consumers of XWAPDA DISCOs". It names neither Annex-B-1 nor a date.
+
+### 2. Partly covered cycles
+
+- Rule (unchanged, now tested): the slab and the protected status come from the **whole cycle's** units; each line is
+  then reduced to the covered days (× covered days ÷ cycle days).
+- Tests: a 28-day cycle with 8 days covered.
+  - 210 units: priced at the 201–300 slab and reduced (energy Rs 420.00), not at the lower slab the covered
+    60 units alone would reach.
+  - Protected with 210 units: unprotected for the whole cycle, even though the covered share is under 200.
+  - Protected with 190 units: stays protected.
+
+### 3. Identical results under two versions
+
+- When two versions give identical lines, totals, rate class, units and sales tax, **one card** is shown, headed with
+  both versions, with a note: *"… P and X give the same lines and total for it, so one estimate is shown."*
+- Two cards are shown only when the results differ. Tests cover both cases.
+
+### 4. V3 (Annex-B-1) stays draft
+
+- "Same as V2 as far as the blurred scan shows" is not enough. V3 is not approved and its rows stay "hard to read".
+- **One search for a clearer official copy:** NEPRA's own copy of the 11-02-2026 decision
+  ([PDF](https://nepra.org.pk/tariff/Tariff/Ex-WAPDA%20DISCOS/2026/TRF-100%20XWDISCOS%20AND%20KE%20RATIONALIZATION%20OF%20TARIFF%2011-02-2026%202935-57.pdf)),
+  Annex-B-1 on its page 17. It is about twice the resolution of the S.R.O. 279 scan, but the bold print still bleeds:
+  - 3.95 can be read as "2.96", and 10.54 as "16.64";
+  - the protected 1–100 fixed charge can be read as 200 or 280.
+- So V3 cannot be checked from either copy. The owner needs a clean copy (e.g. a text PDF from NEPRA or the Gazette)
+  to check each row.
+
+### 5. Demo data and date format
+
+- Demo "Home (Demo)": 4 kW, unprotected (confirmed), and its bills' registers now follow its meter readings (including
+  the replaced meter, which starts from 0). A test checks that every demo bill agrees with the readings
+  (`tests/unit/data/demo-seed.test.ts`).
+- Dates in the uncertain-start note, the uncovered-days label and the "no approved tariff" message now read
+  "1 Feb 2026", like the rest of the screen.
+
+### 6. Forecast and unit budget (Steps 3 and 4)
+
+Built. The method, the minimum data and the backtest are in [forecast.md](forecast.md). Units only: rupee budgets stay off.
+
+---
+
 ## 1. Sources
 
 | Key | Document | Number and date | Link |
@@ -379,6 +440,7 @@ Other dates that may change rates (warnings only, no rates entered):
 
 - Source: Annex-B-1, S279 p18 (residential block), [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/02%20Feb/S.R.O.%20279%281%292026%20dated%2012-02-2026.pdf); timing D0112 para 26 (S46 p13).
 - Read visually and compared with S279 p15 (V2 Annex-A-1). The scan is blurred, so every row is **hard to read**.
+- Round 4: NEPRA's own copy of the 11-02-2026 decision (Annex-B-1, p17) was checked too. It is still blurred (§0d item 4). **V3 stays draft**; the "Same as V2?" column is a reading, not a check.
 - Effective **about 13-01-2027 (derived)**, start uncertain until 01-02-2027; to open.
 
 | Class | Slab or charge | Variable (Rs/kWh), GoP applicable | Fixed | Fixed unit | Same as V2 (§3c)? | Confidence | Checked by owner |
@@ -577,7 +639,7 @@ Not built (by instruction): ATL flag, forecast, budget.
 3. ~~Peak hours~~: decided (round 3). Display only, as sourced. S.R.O. 52 has no hours; KE's come from KE's page (§0c item 5).
 4. **Electricity duty, PTV fee, DSS, further tax**: the official sources found are undated or contradictory (§0b). Rupee budgets stay off until each is confirmed as charged or not.
 5. **TESCO sales tax**: the Finance Act 2026 does **not** extend serial 154 (§0c item 6). Other instruments were not checked. Keep "no sales tax line", or add one from 01-07-2026?
-6. **V3 (Annex-B-1)**: approve its rows (§3e) and its start (13-01-2027, uncertain until 01-02-2027) separately from V2. CY2027 rebasing: no notification yet.
+6. **V3 (Annex-B-1)**: stays draft. Neither official copy found is clear enough to check its rows (§0d item 4). A clean copy is needed before its rows (§3e) and its start (13-01-2027, uncertain until 01-02-2027) can be approved, separately from V2. CY2027 rebasing: no notification yet.
 7. **Missing charges from the user's own bills** (§11): approve the approach, or not, before anything is built.
 
 Answered in the Step 2 review: V2 start date, the two inferences, GST display, ToU estimates, earlier adjustments, seed versus migration (providers are now delivered by migration 0014; tariffs will be too).

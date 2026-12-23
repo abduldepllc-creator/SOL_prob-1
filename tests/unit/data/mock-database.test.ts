@@ -27,6 +27,7 @@ function emptyState(): MockDatabaseState {
     bills: [],
     documents: [],
     ocrExtractions: [],
+    unitBudgets: [],
   };
 }
 
@@ -205,7 +206,7 @@ describe("mock database failure handling (audit I5)", () => {
     await fileDb(filePath).read(() => null);
     const phase1 = JSON.stringify({ ...emptyState(), schemaVersion: 2, readings: undefined, bills: undefined });
     writeFileSync(filePath, phase1);
-    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 2, expected 4[\s\S]*mock:reset/);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 2, expected 5[\s\S]*mock:reset/);
     expect(readFileSync(filePath, "utf8")).toBe(phase1);
   });
 
@@ -214,8 +215,17 @@ describe("mock database failure handling (audit I5)", () => {
     await fileDb(filePath).read(() => null);
     const phase2 = JSON.stringify({ ...emptyState(), schemaVersion: 3 });
     writeFileSync(filePath, phase2);
-    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 3, expected 4[\s\S]*mock:reset/);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 3, expected 5[\s\S]*mock:reset/);
     expect(readFileSync(filePath, "utf8")).toBe(phase2);
+  });
+
+  it("refuses a Phase 3 file without unit budgets (schema version 4): it needs npm run mock:reset", async () => {
+    const filePath = tempFile();
+    await fileDb(filePath).read(() => null);
+    const phase3a = JSON.stringify({ ...emptyState(), schemaVersion: 4, unitBudgets: undefined });
+    writeFileSync(filePath, phase3a);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 4, expected 5[\s\S]*mock:reset/);
+    expect(readFileSync(filePath, "utf8")).toBe(phase3a);
   });
 
   it("detects another process writing the same file instead of overwriting it (single-process only)", async () => {

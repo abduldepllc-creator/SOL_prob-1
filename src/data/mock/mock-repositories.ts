@@ -18,6 +18,7 @@ import { CONNECTION_TARIFF_DEFAULTS, type ConnectionRecord, type MeterRecord, ty
 import { err, ok, type Result } from "@/types/result";
 
 import { createMockBillRepository } from "./mock-bill-repository";
+import { createMockBudgetRepository } from "./mock-budget-repository";
 import { cascadeConnection, createMockContext } from "./mock-context";
 import type { MockDatabase } from "./mock-database";
 import { createMockDocumentRepository } from "./mock-document-repository";
@@ -293,5 +294,6 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
     readings: createMockReadingRepository(context),
     bills: createMockBillRepository(context),
     documents: createMockDocumentRepository(context),
+    budgets: createMockBudgetRepository(context),
   };
 }

@@ -13,9 +13,12 @@ import type { TariffCharge, TariffData, TariffPeakPeriod, TariffVersion } from "
  * Dates mirror the real situation (docs/tariff-review-2026.md §2), not its rates:
  *   SYNTHETIC-A  [2026-01-01, 2026-02-01)  start stated
  *   SYNTHETIC-B  [2026-02-01, 2027-01-13)  start derived, uncertain until 2026-03-01
- *                (like V2, S.R.O. 279: "notify immediately"); ends where the
- *                Annex-B-1 tariff would begin, with NO approved successor, so
- *                periods past 2027-01-13 show the "not covered" days.
+ *                (like V2, S.R.O. 279: "notify immediately"); for the XWDISCOs it
+ *                ends where the Annex-B-1 tariff would begin, with NO approved
+ *                successor, so periods past 2027-01-13 show the "not covered" days.
+ *                K-ELECTRIC: open-ended. Annex-B-1 is an XWDISCO schedule (D0112
+ *                para 26 gives K-Electric Annex-C), and no official source ends
+ *                K-Electric's V2 on 13-01-2027 (docs/tariff-review-2026.md §0d).
  *
  * Also contains DRAFT rows with absurd rates (99.00) that must never appear
  * in any estimate: tests use them to prove unapproved data is ignored.
@@ -23,6 +26,9 @@ import type { TariffCharge, TariffData, TariffPeakPeriod, TariffVersion } from "
 export const SYNTHETIC_SOURCE_ID = "5e000000-0000-4000-8000-000000000001";
 const RESIDENTIAL = "c1000000-0000-4000-8000-000000000001";
 const TESCO = "b1000000-0000-4000-8000-000000000011";
+export const K_ELECTRIC_PROVIDER_ID = "b1000000-0000-4000-8000-000000000002";
+/** End of SYNTHETIC-B (V2) for the XWDISCOs: where Annex-B-1 would begin. K-Electric has none. */
+export const XWDISCO_V2_END = "2027-01-13";
 
 let seq = 0;
 const id = (prefix: string) => `${prefix}-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
@@ -83,7 +89,7 @@ function versionsFor(providerId: string): TariffVersion[] {
       id: id("5a000000"),
       code: "SYNTHETIC-B",
       effectiveFrom: "2026-02-01",
-      effectiveTo: "2027-01-13",
+      effectiveTo: providerId === K_ELECTRIC_PROVIDER_ID ? null : XWDISCO_V2_END,
       effectiveFromBasis: "derived",
       effectiveFromUncertainUntil: "2026-03-01",
       peakPeriods: peakPeriods(),

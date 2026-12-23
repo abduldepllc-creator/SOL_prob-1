@@ -108,4 +108,5 @@ const FROZEN_MIGRATIONS = {
   "20261224000200_reference_data_and_tariff_status.sql": "186d0c6e79d3ef7a1953b4aaff58c3d1aa3a1e5cbb9ab3d937a70482cf2b602d",
   "20261224000300_tariff_reference.sql": "e79601f0d8484b1df0bbec4cbab0f74bb4438ea567ea5f131618c4dc937b8dcb",
   "20261224000400_tariff_uncertain_start_and_peak_periods.sql": "8e2fa31dc1e4ce4bf032677e83bcc4c87a8562e5ea7d0f4dab136306d90df5da",
+  "20261225000100_unit_budgets.sql": "cf6be19969602e3b06da78e71545da83f98d624857d07b615de60bebf497c66b",
 };

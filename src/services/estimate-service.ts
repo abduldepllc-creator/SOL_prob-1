@@ -1,12 +1,14 @@
 import type { Repositories } from "@/data/repositories";
 import type { BillRecord } from "@/domain/bills/types";
 import type { MeterRecord, MeterRegisterKind } from "@/domain/connections/types";
+import { forecastUnits, type ForecastOutcome, type UsagePeriod } from "@/domain/forecast/forecast";
+import { forecastWarnings } from "@/domain/forecast/warnings";
 import type { Provider } from "@/domain/providers/types";
-import { effectiveReadings, registerDifference } from "@/domain/readings/usage";
+import { computeIntervals, effectiveReadings, registerDifference } from "@/domain/readings/usage";
 import type { ReadingValue } from "@/domain/readings/types";
 import { addDays, daysBetween, isDateKey, toDateKey, toMonthKey, type DateKey, type MonthKey } from "@/domain/shared/time";
 import { add, format, mul, mustScaled, roundTo, sub, type Scaled } from "@/domain/tariffs/arithmetic";
-import { estimateBill, type EstimateInput, type EstimateOutcome } from "@/domain/tariffs/estimate";
+import { estimateBill, slabLimits, type EstimateInput, type EstimateOutcome } from "@/domain/tariffs/estimate";
 import { approvedOnly, type TariffAdjustment, type TariffData, type TariffSource, type TariffVersion, type TaxRule } from "@/domain/tariffs/types";
 import { validateDeep } from "@/lib/validation";
 import { estimateRequestSchema } from "@/lib/validation/estimate-schemas";
@@ -23,8 +25,10 @@ import { err, ok, type Result } from "@/types/result";
  * Synthetic tariff data (mock adapter) is refused in production, on top of
  * the mock adapter itself being refused there.
  *
- * Not built yet, by design: the forecast and the budget. The current-cycle
- * estimate prices the usage measured so far; it does not project usage.
+ * The current-cycle estimate prices the usage measured so far. The forecast
+ * (forecastCycle) projects the cycle's units first, then prices the low,
+ * likely and high figures separately with the same engine: a higher slab can
+ * change the total sharply, so the charges are never scaled from one figure.
  */
 export interface EstimateServiceDependencies {
   repos: Pick<Repositories, "connections" | "meters" | "tariffCategories" | "tariffs" | "bills" | "readings" | "providers">;
@@ -90,6 +94,25 @@ export type CycleView = CycleBase &
         outcome: EstimateOutcome;
       }
   );
+
+export type ForecastScenario = "low" | "likely" | "high";
+
+export interface ScenarioCharges {
+  scenario: ForecastScenario;
+  units: EstimateInput["units"];
+  totalUnits: number;
+  outcome: EstimateOutcome;
+}
+
+export interface ForecastView {
+  cycle: CycleView;
+  /** Null until the cycle has a start, usage and a confirmed next reading date (except "needs_reading", which says which reading is needed). */
+  forecast: ForecastOutcome | null;
+  /** Charges for each scenario; null without a forecast. */
+  charges: ScenarioCharges[] | null;
+  /** Neutral notes near a slab limit or the protected / lifeline limits. */
+  warnings: string[];
+}
 
 export interface TariffOverview {
   synthetic: boolean;
@@ -170,13 +193,39 @@ export function createEstimateService({ repos, now = Date.now, isProduction = ()
     );
   }
 
+  /** Earlier usage of the connection before a day: reading intervals (any meter) and bill periods. */
+  async function usageHistory(userId: string, connectionId: string, before: DateKey): Promise<UsagePeriod[]> {
+    const meters = await repos.meters.listByConnection(userId, connectionId);
+    const readings = await repos.readings.listByConnection(userId, connectionId);
+    const out: UsagePeriod[] = [];
+    for (const interval of computeIntervals(readings, meters)) {
+      const meter = meters.find((m) => m.id === interval.meterId);
+      const expected = meter?.meteringMode === "time_of_use" ? 2 : 1;
+      if (interval.units === null || interval.registers.length !== expected) continue;
+      const from = toDateKey(Date.parse(interval.from));
+      const to = toDateKey(Date.parse(interval.to));
+      if (to > before || from >= to) continue;
+      out.push({ from, to, units: Number(interval.units), source: "readings" });
+    }
+    const bills = (await repos.bills.list(userId, { connectionId }))
+      .filter((b) => b.readingDate !== null)
+      .sort((a, b) => a.readingDate!.localeCompare(b.readingDate!));
+    for (let i = 1; i < bills.length; i++) {
+      const from = bills[i - 1].readingDate!;
+      const to = bills[i].readingDate!;
+      if (bills[i].unitsBilled === null || to > before || from >= to) continue;
+      out.push({ from, to, units: Number(bills[i].unitsBilled), source: "bill" });
+    }
+    return out;
+  }
+
   async function ownMeter(userId: string, connectionId: string, meterId: string): Promise<Result<MeterRecord>> {
     const meters = await repos.meters.listByConnection(userId, connectionId);
     const meter = meters.find((m) => m.id === meterId);
     return meter ? ok(meter) : err("NOT_FOUND", "Meter not found.");
   }
 
-  return {
+  const service = {
     /**
      * The current billing cycle of a connection's active meter: start (last
      * bill's printed present reading, or a start the user enters), usage so
@@ -289,6 +338,70 @@ export function createEstimateService({ repos, now = Date.now, isProduction = ()
       return ok({ ...base, state: "estimate", start, usage, nextReadingDate: next, billingMonth, outcome: outcome.value });
     },
 
+    /**
+     * Forecast for the current cycle: units first (low, likely, high), then
+     * "Estimated charges before taxes" for each figure from the estimate
+     * engine. Without an approved tariff, the units forecast is still shown.
+     */
+    async forecastCycle(userId: string, connectionId: string, request: CycleRequest = {}): Promise<Result<ForecastView>> {
+      const cycleResult = await service.currentCycle(userId, connectionId, request);
+      if (!cycleResult.ok) return cycleResult;
+      const cycle = cycleResult.value;
+      if (cycle.state === "needs_reading") {
+        const history = await usageHistory(userId, connectionId, cycle.start.date);
+        const forecast = forecastUnits({ cycleStart: cycle.start.date, nextReadingDate: addDays(cycle.start.date, 30), today: cycle.today, latest: null, history });
+        return ok({ cycle, forecast, charges: null, warnings: [] });
+      }
+      if (cycle.state !== "estimate") return ok({ cycle, forecast: null, charges: null, warnings: [] });
+
+      const history = await usageHistory(userId, connectionId, cycle.start.date);
+      const forecast = forecastUnits({
+        cycleStart: cycle.start.date,
+        nextReadingDate: cycle.nextReadingDate,
+        today: cycle.today,
+        latest: { date: cycle.usage.latest.date, units: Number(cycle.usage.totalUnits) },
+        history,
+      });
+      if (forecast.status !== "forecast") return ok({ cycle, forecast, charges: null, warnings: [] });
+
+      const connection = await repos.connections.getById(userId, connectionId);
+      if (!connection.ok) return connection;
+      const meters = await repos.meters.listByConnection(userId, connectionId);
+      const meter = meters.find((m) => m.id === cycle.meter?.id);
+      if (!meter) return err("NOT_FOUND", "Meter not found.");
+
+      // Time of use: the forecast total is split by the peak share measured so far.
+      const used = cycle.usage.units;
+      const peakShare = used.kind === "time_of_use" && Number(cycle.usage.totalUnits) > 0 ? Number(used.peak) / Number(cycle.usage.totalUnits) : 0.5;
+      const unitsFor = (total: number): EstimateInput["units"] => {
+        if (used.kind === "total") return { kind: "total", total: String(total) };
+        const peak = Math.round(total * peakShare);
+        return { kind: "time_of_use", peak: String(peak), offPeak: String(total - peak) };
+      };
+      const charges: ScenarioCharges[] = [];
+      for (const scenario of ["low", "likely", "high"] as const) {
+        const units = unitsFor(forecast[scenario]);
+        const outcome = await run(userId, connectionId, meter, {
+          period: { start: cycle.start.date, end: cycle.nextReadingDate },
+          billingMonth: cycle.billingMonth,
+          units,
+          mdiKw: null,
+        });
+        if (!outcome.ok) return outcome;
+        charges.push({ scenario, units, totalUnits: forecast[scenario], outcome: outcome.value });
+      }
+
+      const c = connection.value;
+      const data = await tariffData(c.providerId);
+      const rateClass = meter.meteringMode === "time_of_use" ? null : c.residentialStatus;
+      const slabs =
+        data.ok && rateClass
+          ? slabLimits(data.value, { providerId: c.providerId, categoryId: c.tariffCategoryId, rateClass, day: addDays(cycle.nextReadingDate, -1) })
+          : null;
+      const warnings = forecastWarnings(forecast, rateClass, slabs);
+      return ok({ cycle, forecast, charges, warnings });
+    },
+
     /** Read-only tariff reference for the given providers (approved rows only). */
     async tariffOverview(userId: string, providerIds: string[]): Promise<Result<TariffOverview>> {
       if (!userId) return err("UNAUTHENTICATED", "Sign in to see tariffs.");
@@ -372,21 +485,25 @@ export function createEstimateService({ repos, now = Date.now, isProduction = ()
       const billedPaisa = billedItems.length ? billedItems.reduce((s, li) => s + li.amountPaisa, 0) : null;
       const comparisons =
         outcome.value.status === "estimated"
-          ? outcome.value.estimates.map((e) => {
+          ? outcome.value.estimates.flatMap((e) => {
               const estimatedPaisa = e.lines.filter((l) => l.kind === "energy" || l.kind === "fixed" || l.kind === "minimum").reduce((s, l) => s + l.amountPaisa, 0);
-              return {
-                versionCode: e.version.code,
+              // A card standing for several versions with the same result compares once per version.
+              return [e, ...e.sameAs].map((v) => ({
+                versionCode: v.version.code,
                 estimatedPaisa,
                 billedPaisa,
                 differencePaisa: billedPaisa === null ? null : billedPaisa - estimatedPaisa,
                 atLeast: e.atLeast,
-              };
+              }));
             })
           : [];
       return ok({ outcome: outcome.value, comparisons });
     },
   };
+  return service;
 }
+
+export type EstimateService = ReturnType<typeof createEstimateService>;
 
 /** Units from the bill: ToU registers for a ToU meter; otherwise units billed, or the total register. */
 function unitsFromBill(bill: BillRecord, meter: MeterRecord): EstimateInput["units"] | null {

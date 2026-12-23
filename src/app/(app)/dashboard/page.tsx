@@ -46,7 +46,7 @@ const CYCLE_STATUS: Record<CycleView["state"], string> = {
   estimate: "Estimated charges before taxes are ready.",
 };
 
-function EstimateCard({ cycle }: { cycle: CycleView | null }) {
+function EstimateCard({ cycle, budgetUnits }: { cycle: CycleView | null; budgetUnits: string | null }) {
   const usage = cycle && "usage" in cycle ? cycle.usage : null;
   return (
     <StatCard
@@ -64,14 +64,22 @@ function EstimateCard({ cycle }: { cycle: CycleView | null }) {
       }
       detail={
         cycle
-          ? `${usage && "start" in cycle ? `Since ${formatDate(cycle.start.date)} on "${cycle.connection.nickname}". ` : ""}${CYCLE_STATUS[cycle.state]} Budgets stay off until every charge is confirmed.`
+          ? `${usage && "start" in cycle ? `Since ${formatDate(cycle.start.date)} on "${cycle.connection.nickname}". ` : ""}${CYCLE_STATUS[cycle.state]} ${budgetUnits ? `Unit budget: ${formatInteger(Number(budgetUnits))} units per cycle. ` : ""}Rupee budgets stay off until every charge is confirmed.`
           : "Add a connection to estimate your current bill."
       }
       footer={
         cycle ? (
-          <Link href={`/connections/${cycle.connection.id}/estimate`} className="text-[0.8125rem] font-medium text-primary hover:underline" data-testid="dashboard-estimate-link">
-            Open bill estimate →
-          </Link>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            <Link href={`/connections/${cycle.connection.id}/estimate`} className="text-[0.8125rem] font-medium text-primary hover:underline" data-testid="dashboard-estimate-link">
+              Open bill estimate →
+            </Link>
+            <Link href={`/forecast?connection=${cycle.connection.id}`} className="text-[0.8125rem] font-medium text-primary hover:underline" data-testid="dashboard-forecast-link">
+              Forecast →
+            </Link>
+            <Link href={`/budget?connection=${cycle.connection.id}`} className="text-[0.8125rem] font-medium text-primary hover:underline" data-testid="dashboard-budget-link">
+              Unit budget →
+            </Link>
+          </div>
         ) : undefined
       }
     />
@@ -97,6 +105,8 @@ async function DashboardContent() {
   const estimateConnectionId = primary?.connectionId ?? null;
   const cycleResult = estimateConnectionId ? await getServices().estimates.currentCycle(user.id, estimateConnectionId) : null;
   const cycle = cycleResult?.ok ? cycleResult.value : null;
+  const budgetResult = estimateConnectionId ? await getServices().budgets.active(user.id, estimateConnectionId) : null;
+  const budgetUnits = budgetResult?.ok ? (budgetResult.value?.units ?? null) : null;
 
   return (
     <div className="space-y-6">
@@ -171,7 +181,7 @@ async function DashboardContent() {
               : "Needs readings covering most of the last two months."
           }
         />
-        <EstimateCard cycle={cycle} />
+        <EstimateCard cycle={cycle} budgetUnits={budgetUnits} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">

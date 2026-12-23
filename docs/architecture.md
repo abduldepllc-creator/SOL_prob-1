@@ -127,7 +127,7 @@ See [database.md](database.md#mock-adapter) for details. In short:
 
 The Phase 1 illustrative dashboard was removed in Phase 2: the dashboard now shows usage
 calculated from the user's readings, with a helpful empty state when there are none. Bill
-estimates are live from Phase 3 (below); the budget is still marked **Future feature**. The violet **Illustrative** badge
+estimates, the forecast and the unit budget are live from Phase 3 (below). The violet **Illustrative** badge
 remains reserved for demo content in later phases.
 
 ## Bill estimate screen (Phase 3)
@@ -149,6 +149,22 @@ remains reserved for demo content in later phases.
   refuses synthetic data when `NODE_ENV=production` (on top of the mock adapter being refused there), and the
   UI shows a non-dismissable "SYNTHETIC — not real rates" banner plus a badge on each figure. Migration 0016
   refuses synthetic sources in the database.
+- **Identical versions:** when two tariff versions give the same lines and total for a period, one card is
+  shown naming both (`VersionEstimate.sameAs`), with a short note; two cards only when they differ.
+- The cycle states and forms are shared with the forecast page through `src/modules/estimates/cycle-view.tsx`.
+
+## Forecast and unit budget (Phase 3, round 4)
+
+- `/forecast` and `/budget` (connection picker, `?connection=<id>`), linked from the connection page and the
+  dashboard. Method, minimum data and backtest: [forecast.md](forecast.md).
+- `services.estimates.forecastCycle` forecasts the cycle's units (`src/domain/forecast/`), then prices low,
+  likely and high **separately** with `estimateBill`; with no approved tariff it returns the units forecast only.
+  Labelled "Estimated charges before taxes", never "your next bill", with "Not included" visible.
+- `services.budgets` (`view`, `active`, `set`, `end`) checks the signed-in user on every call; another user's
+  connection is "not found". `budgetStatus` (`src/domain/budget/budget.ts`) is pure. Units only.
+- Repository `budgets` (`budget-repository.ts`), mock `mock-budget-repository.ts`, table `unit_budgets` (0017).
+- The mock schema version is **5**. A local mock database from an earlier round is refused at startup: run
+  `npm run mock:reset` with the dev server stopped.
 
 ## Adding a feature in a later phase
 

@@ -26,13 +26,14 @@ All schema changes live in `supabase/migrations/` and are applied in filename or
 | `20261224000200_reference_data_and_tariff_status.sql` | Providers (adds TESCO, HAZECO) and categories delivered by migration; retires the three residential sub-categories; `residential_status` enum and connection columns (`residential_status`, `residential_status_confirmed_at`, `residential_status_hint`, `is_prepaid`, `has_net_metering`); `bills.mdi_kw` |
 | `20261224000300_tariff_reference.sql` | Tariff reference tables (**structure only, no rates**): `tariff_sources`, `tariff_versions`, `tariff_charges`, `tariff_adjustments`, `tariff_adjustment_providers`, `tax_rules`, `tax_rule_provider_exclusions`; approved-only RLS; freeze triggers |
 | `20261224000400_tariff_uncertain_start_and_peak_periods.sql` | `tariff_versions.effective_from_uncertain_until` (a start date that is not stated); `tariff_peak_periods` (display-only peak hours, approved-only RLS, frozen with the version); `tariff_sources_not_synthetic` (refuses the app's synthetic test sources). **No rates, no hours.** |
+| `20261225000100_unit_budgets.sql` | `unit_budgets`: one active unit budget per connection, owner-only, **units only (no rupee column)** |
 
 Rules:
 
 - Name files `YYYYMMDDHHMMSS_snake_case.sql`. Timestamps must be unique and increasing. A unit test enforces this.
 - **The migrations above are frozen.** 0100–0600 were edited once, with approval, before they
   were ever applied to a Supabase project (Phase 1 corrections); 0700–1200 were frozen when
-  Phase 2 was committed; `20261224000100`–`000300` were frozen when Phase 3 Part B was committed, and `20261224000400` in round 3. Every schema change goes in a **new** migration file. A unit test
+  Phase 2 was committed; `20261224000100`–`000300` were frozen when Phase 3 Part B was committed, `20261224000400` in round 3, and `20261225000100` in round 4. Every schema change goes in a **new** migration file. A unit test
   stores a hash of each frozen file and fails if one changes, and fails if a migration file is
   missing from its list, so a new migration must be added there when it is committed.
 - **Lock every table down in the migration that creates it**: directly after `create table`,
@@ -136,6 +137,17 @@ Integrity:
 - `tariff_sources_not_synthetic`: a source whose URL is on the reserved `.invalid` domain or whose
   title contains "synthetic" is refused, so the mock adapter's synthetic rates can never be
   loaded into a real database.
+
+### `unit_budgets` (0017)
+- One row per budget: `id`, `user_id`, `connection_id`, `units` (numeric(10,2), above 0 and at most
+  100,000), `status` (`active` or `ended`), `ended_at` (set exactly when ended), timestamps.
+- **Units only.** There is no rupee column: rupee budgets stay off until every charge is confirmed.
+- One active budget per connection: partial unique index `unit_budgets_one_active_per_connection`.
+- Composite FK `(connection_id, user_id)` → `electricity_connections (id, user_id)`, on delete
+  cascade, so a budget can only point at its owner's connection.
+- Trigger `unit_budgets_freeze_ended`: an ended budget cannot be changed. Removing a budget ends it.
+- RLS enabled and default access revoked in the same file. Grants: SELECT; INSERT (`user_id`,
+  `connection_id`, `units`); UPDATE (`units`, `status`, `ended_at`); no DELETE. Owner-only policies.
 
 ### `electricity_connections`
 The supply point on the bill.
@@ -309,13 +321,14 @@ ownership. Signed URLs are not used.
 | bill_register_readings, bill_line_items | — | SELECT / INSERT / DELETE own (an edit replaces the rows) |
 | documents | — | SELECT / INSERT / DELETE own; UPDATE `bill_id`, `reading_id` only (attach once) |
 | ocr_extractions | — | SELECT / INSERT own |
+| unit_budgets | — | SELECT own; INSERT own (`user_id`, `connection_id`, `units`); UPDATE `units`, `status`, `ended_at`; no DELETE |
 | function `replace_meter` | — | EXECUTE (SECURITY INVOKER) |
 | storage.objects in `bijliwise-documents` | — | SELECT / DELETE objects in their own folder; no INSERT/UPDATE |
 
 - Policies use `(select auth.uid())`, so the function is evaluated once per statement.
 - `service_role` (server-only) bypasses RLS and is reserved for admin tasks such as account deletion.
 - Deleting an `auth.users` row cascades to the profile, all connections, meters, readings, corrections,
-  bills and document rows. Stored files are removed by the app (see Storage).
+  bills, document rows and unit budgets. Stored files are removed by the app (see Storage).
 - Clients can still write connection rows directly. Moving those writes behind the server or an
   RPC is scheduled for Phase 5 (see [known-issues.md](known-issues.md)).
 
@@ -377,7 +390,8 @@ See [setup.md](setup.md#3-supabase-database-optional-in-phases-14).
 | Owner-change triggers | Patches can never change `id`, `userId` or `createdAt`. |
 | Connection + first meter in one transaction | `connections.create` writes both in one mock transaction. |
 | One active meter | Edits correct the active meter in place; no second active meter is created. |
-| Meter cascade | Deleting a connection deletes its meters, readings, corrections, bills and documents (and then their files). |
+| Meter cascade | Deleting a connection deletes its meters, readings, corrections, bills, documents (and then their files) and unit budgets. |
+| `unit_budgets_one_active_per_connection`, frozen ended budgets | `mock-budget-repository.ts`: `setActive` updates the active budget or creates one; `endActive` ends it. Another user's connection returns `NOT_FOUND`. |
 | Append-only readings, duplicate times, settings lock, one bill per month | Same checks in `mock-reading-repository.ts` / `mock-bill-repository.ts`, with the same error codes the services map from SQL. |
 | `replace_meter` | One mock transaction: closing reading, old meter removed, new meter, opening reading. |
 | Storage bucket | `MockFileStorage`: files under `MOCK_UPLOADS_DIR` (default `.data/uploads`, gitignored), or in memory with `MOCK_DB_PERSISTENCE=memory`. Paths are validated strictly. |
@@ -402,12 +416,13 @@ Storage and failure behaviour:
 - A corrupt, unreadable or outdated file (for example after a mock schema change) is **never
   overwritten or re-seeded**. Startup fails with instructions. Phase 2 raised the mock schema
   version to 3 (new collections for readings, bills, documents, OCR metadata and corrections), so
-  a Phase 1 file is refused until it is reset. `npm run mock:reset` (with the dev
+  a Phase 1 file is refused until it is reset. Phase 3 round 4 raised it to 5 (`unitBudgets`), so a
+  round-3 file is refused too. `npm run mock:reset` (with the dev
   server stopped) deletes the file and any leftover temp files, so fresh demo data is seeded on
   the next start.
 
 ## Planned tables (later phases)
 
 These will each arrive as new migrations, with `user_id` and composite FKs where they are
-user-owned: budgets, usage_forecasts (record the `tariff_versions.id` used), alerts, appliances.
-The tariff tables arrived in Phase 3 (0015).
+user-owned: usage_forecasts (record the `tariff_versions.id` used), alerts, appliances.
+The tariff tables arrived in Phase 3 (0015), unit budgets in 0017.

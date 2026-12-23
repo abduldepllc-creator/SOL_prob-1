@@ -94,6 +94,8 @@ const ALLOWED = {
   tax_rules: { authenticated: ["SELECT"] },
   tax_rule_provider_exclusions: { authenticated: ["SELECT"] },
   tariff_peak_periods: { authenticated: ["SELECT"] },
+  // Phase 3 (0017). A user's own unit budgets; ended rather than deleted.
+  unit_budgets: { authenticated: ["SELECT", ...cols("INSERT", "user_id", "connection_id", "units"), ...cols("UPDATE", "units", "status", "ended_at")] },
   meter_setting_corrections: {
     authenticated: ["SELECT", ...cols("INSERT", "user_id", "connection_id", "meter_id", "setting", "new_value", "reason")],
   },
@@ -704,11 +706,42 @@ const retired = await db.query(`select count(*)::int n from tariff_categories wh
   ('c1000000-0000-4000-8000-000000000002', 'c1000000-0000-4000-8000-000000000003', 'c1000000-0000-4000-8000-000000000004')`);
 check(retired.rows[0].n === 3, "the three residential sub-categories are retired, rows kept", JSON.stringify(retired.rows));
 
+// --- Migration 0017: unit budgets (owner only, one active per connection) ------------------
+{
+  const budgetA = (await asUser(A, `insert into unit_budgets (user_id, connection_id, units) values ('${A}', '${a1}', 250) returning id, status`))[0];
+  check(budgetA?.status === "active", "the owner can set a unit budget on their own connection", JSON.stringify(budgetA));
+  await expectError("only one active budget per connection",
+    () => asUser(A, `insert into unit_budgets (user_id, connection_id, units) values ('${A}', '${a1}', 300)`), /unit_budgets_one_active_per_connection/);
+  await expectError("a budget must be more than 0 units",
+    () => asUser(A, `insert into unit_budgets (user_id, connection_id, units) values ('${A}', '${a1}', 0)`), /unit_budgets_units_range/);
+  await expectError("cannot set a budget on another user's connection (owner FK)",
+    () => asUser(A, `insert into unit_budgets (user_id, connection_id, units) values ('${A}', '${b1}', 100)`), /unit_budgets_connection_owner_fk/);
+  await expectError("cannot create a budget owned by another user",
+    () => asUser(A, `insert into unit_budgets (user_id, connection_id, units) values ('${B}', '${b1}', 100)`), /row-level security/);
+  const seenByB = await asUser(B, `select id from unit_budgets where id = '${budgetA.id}'`);
+  check(seenByB.length === 0, "another user cannot read the budget (looks like not found)", "B saw A's budget");
+  const updByB = await asUser(B, `update unit_budgets set units = 1 where id = '${budgetA.id}' returning id`);
+  check(updByB.length === 0, "another user cannot change the budget", "B changed A's budget");
+  await expectError("nobody can delete a budget (ended instead)", () => asUser(A, `delete from unit_budgets where id = '${budgetA.id}'`), /permission denied/);
+  await expectError("cannot move a budget to another connection", () => asUser(A, `update unit_budgets set connection_id = '${b1}' where id = '${budgetA.id}'`), /permission denied/);
+  await expectError("an anonymous visitor cannot read budgets", () => as("anon", null, `select id from unit_budgets`), /permission denied/);
+  const changed = await asUser(A, `update unit_budgets set units = 260 where id = '${budgetA.id}' returning units::text, updated_at >= created_at as bumped`);
+  check(changed[0]?.units === "260.00" && changed[0]?.bumped, "the owner can change the active budget", JSON.stringify(changed));
+  await expectError("an ended budget needs its end time", () => asUser(A, `update unit_budgets set status = 'ended' where id = '${budgetA.id}'`), /unit_budgets_ended_at/);
+  await asUser(A, `update unit_budgets set status = 'ended', ended_at = now() where id = '${budgetA.id}'`);
+  await expectError("an ended budget is frozen", () => asUser(A, `update unit_budgets set units = 1 where id = '${budgetA.id}'`), /ended budget cannot be changed/);
+  const again = await asUser(A, `insert into unit_budgets (user_id, connection_id, units) values ('${A}', '${a1}', 200) returning id`);
+  check(again.length === 1, "after ending a budget the owner can set a new one", "new budget after end");
+  const rupees = await db.query(`select count(*)::int n from information_schema.columns where table_name = 'unit_budgets' and (column_name like '%paisa%' or column_name like '%amount%' or column_name like '%rupee%')`);
+  check(rupees.rows[0].n === 0, "unit budgets have no rupee column", JSON.stringify(rupees.rows));
+}
+
 // Data for the account-deletion cascade below.
 const a3 = randomUUID();
 await asUser(A, connectionSql(a3, A, "fpA3", { nick: "Cascade" }) + meterSql(a3, A));
 const meterA3 = (await asUser(A, `select id from meters where connection_id = '${a3}'`))[0].id;
 await asUser(A, readingSql(randomUUID(), A, a3, meterA3, "2026-03-01 10:00+05", [["total", 5]]) + billSql(randomUUID(), A, a3, "2026-03-01"));
+await asUser(A, `insert into unit_budgets (user_id, connection_id, units) values ('${A}', '${a3}', 150)`);
 
 // --- Cascade on account deletion ------------------------------------------------------------
 await db.exec(`delete from auth.users where id = '${A}'`);
@@ -717,9 +750,10 @@ const left = await db.query(`select (select count(*) from profiles where id = '$
   (select count(*) from meters where user_id = '${A}')::int m,
   (select count(*) from meter_readings where user_id = '${A}')::int r,
   (select count(*) from reading_register_values where user_id = '${A}')::int v,
-  (select count(*) from bills where user_id = '${A}')::int b`);
+  (select count(*) from bills where user_id = '${A}')::int b,
+  (select count(*) from unit_budgets where user_id = '${A}')::int u`);
 check(Object.values(left.rows[0]).every((n) => n === 0),
-  "deleting auth user cascades to profile, connections, meters, readings and bills", `cascade ${JSON.stringify(left.rows[0])}`);
+  "deleting auth user cascades to profile, connections, meters, readings, bills and budgets", `cascade ${JSON.stringify(left.rows[0])}`);
 
 // --- Migration 0014 on existing data (fresh database) ------------------------------
 {
