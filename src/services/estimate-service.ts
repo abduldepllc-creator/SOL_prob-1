@@ -1,9 +1,13 @@
 import type { Repositories } from "@/data/repositories";
 import type { BillRecord } from "@/domain/bills/types";
-import type { MeterRecord } from "@/domain/connections/types";
-import { format, mul, mustScaled, roundTo, sub, type Scaled } from "@/domain/tariffs/arithmetic";
+import type { MeterRecord, MeterRegisterKind } from "@/domain/connections/types";
+import type { Provider } from "@/domain/providers/types";
+import { effectiveReadings, registerDifference } from "@/domain/readings/usage";
+import type { ReadingValue } from "@/domain/readings/types";
+import { addDays, daysBetween, isDateKey, toDateKey, toMonthKey, type DateKey, type MonthKey } from "@/domain/shared/time";
+import { add, format, mul, mustScaled, roundTo, sub, type Scaled } from "@/domain/tariffs/arithmetic";
 import { estimateBill, type EstimateInput, type EstimateOutcome } from "@/domain/tariffs/estimate";
-import { approvedOnly } from "@/domain/tariffs/types";
+import { approvedOnly, type TariffAdjustment, type TariffData, type TariffSource, type TariffVersion, type TaxRule } from "@/domain/tariffs/types";
 import { validateDeep } from "@/lib/validation";
 import { estimateRequestSchema } from "@/lib/validation/estimate-schemas";
 import { err, ok, type Result } from "@/types/result";
@@ -16,11 +20,90 @@ import { err, ok, type Result } from "@/types/result";
  * checks again). With the Supabase adapter, row level security already hides
  * everything else from the user's credentials.
  *
- * Not built yet, by design: the forecast and the budget.
+ * Synthetic tariff data (mock adapter) is refused in production, on top of
+ * the mock adapter itself being refused there.
+ *
+ * Not built yet, by design: the forecast and the budget. The current-cycle
+ * estimate prices the usage measured so far; it does not project usage.
  */
 export interface EstimateServiceDependencies {
-  repos: Pick<Repositories, "connections" | "meters" | "tariffCategories" | "tariffs" | "bills">;
+  repos: Pick<Repositories, "connections" | "meters" | "tariffCategories" | "tariffs" | "bills" | "readings" | "providers">;
+  /** Current time (ms). Injected for tests. */
+  now?: () => number;
+  /** Defaults to process.env.NODE_ENV === "production". */
+  isProduction?: () => boolean;
 }
+
+/** One register's reading value at the start of the cycle. */
+export interface CycleRegisterValue {
+  register: MeterRegisterKind;
+  value: string;
+}
+
+export interface CycleStart {
+  date: DateKey;
+  values: CycleRegisterValue[];
+  /** bill: the last bill's printed present reading and reading date; user: entered on the estimate screen. */
+  source: "bill" | "user";
+  bill: { id: string; billingMonth: MonthKey } | null;
+}
+
+export interface CycleUsage {
+  /** Latest confirmed reading of the same meter after the start date. */
+  latest: { readingId: string; date: DateKey; values: CycleRegisterValue[] };
+  /** Units since the start, multiplier applied, 2 decimals. */
+  units: EstimateInput["units"];
+  totalUnits: string;
+  days: number;
+}
+
+export interface CycleRequest {
+  startDate?: string;
+  startTotal?: string;
+  startPeak?: string;
+  startOffPeak?: string;
+  nextReadingDate?: string;
+}
+
+interface CycleBase {
+  connection: { id: string; nickname: string; providerName: string | null; providerCode: string | null };
+  meter: { id: string; serialNumber: string | null; meteringMode: MeterRecord["meteringMode"]; multiplier: string; installedAt: string | null } | null;
+  today: DateKey;
+  /** True when the tariff data is the made-up development data. */
+  synthetic: boolean;
+}
+
+export type CycleView = CycleBase &
+  (
+    | { state: "no_meter" }
+    | { state: "needs_start"; reason: "no_bill" | "bill_without_reading"; lastBill: { id: string; billingMonth: MonthKey } | null; error: string | null }
+    | { state: "meter_changed"; start: CycleStart }
+    | { state: "needs_reading"; start: CycleStart }
+    | { state: "reading_conflict"; start: CycleStart; latest: CycleUsage["latest"]; registers: MeterRegisterKind[] }
+    | { state: "needs_next_date"; start: CycleStart; usage: CycleUsage; suggestedNextReadingDate: DateKey; error: string | null }
+    | {
+        state: "estimate";
+        start: CycleStart;
+        usage: CycleUsage;
+        nextReadingDate: DateKey;
+        billingMonth: MonthKey;
+        outcome: EstimateOutcome;
+      }
+  );
+
+export interface TariffOverview {
+  synthetic: boolean;
+  providers: {
+    provider: Provider;
+    versions: (TariffVersion & { source: TariffSource | null })[];
+    adjustments: (TariffAdjustment & { source: TariffSource | null })[];
+  }[];
+  taxRules: (TaxRule & { source: TariffSource | null })[];
+}
+
+/** Longest reading period the estimate screen accepts (two billing months). */
+export const MAX_CYCLE_DAYS = 62;
+const READING_VALUE = /^\d{1,10}(\.\d{1,2})?$/;
 
 export interface BacktestComparison {
   versionCode: string;
@@ -49,7 +132,14 @@ function meterCovers(meter: MeterRecord, start: string, end: string): boolean {
   return (meter.installedAt === null || meter.installedAt <= start) && (meter.removedAt === null || end <= meter.removedAt);
 }
 
-export function createEstimateService({ repos }: EstimateServiceDependencies) {
+export function createEstimateService({ repos, now = Date.now, isProduction = () => process.env.NODE_ENV === "production" }: EstimateServiceDependencies) {
+  /** Approved rows only; synthetic data never in production. */
+  async function tariffData(providerId: string): Promise<Result<TariffData>> {
+    const data = await repos.tariffs.loadForProvider(providerId);
+    if (data.synthetic && isProduction()) return err("UNAVAILABLE", "Synthetic tariff data cannot be used in production.");
+    return ok(approvedOnly(data));
+  }
+
   async function run(userId: string, connectionId: string, meter: MeterRecord, request: Omit<EstimateInput, "providerId" | "category" | "connection" | "meteringMode">) {
     const connection = await repos.connections.getById(userId, connectionId);
     if (!connection.ok) return connection;
@@ -60,10 +150,11 @@ export function createEstimateService({ repos }: EstimateServiceDependencies) {
         unavailable("meter_changed", "The meter was replaced during this period. Each meter is estimated separately, using its own readings."),
       );
     }
-    const data = approvedOnly(await repos.tariffs.loadForProvider(connection.value.providerId));
+    const data = await tariffData(connection.value.providerId);
+    if (!data.ok) return data;
     const c = connection.value;
     return ok(
-      estimateBill(data, {
+      estimateBill(data.value, {
         ...request,
         providerId: c.providerId,
         category: { id: category.id, sector: category.sector },
@@ -86,6 +177,145 @@ export function createEstimateService({ repos }: EstimateServiceDependencies) {
   }
 
   return {
+    /**
+     * The current billing cycle of a connection's active meter: start (last
+     * bill's printed present reading, or a start the user enters), usage so
+     * far from the user's confirmed readings, and — once the user confirms
+     * the next reading date — the estimate for that usage.
+     */
+    async currentCycle(userId: string, connectionId: string, request: CycleRequest = {}): Promise<Result<CycleView>> {
+      if (!UUID.test(connectionId)) return err("NOT_FOUND", "Connection not found.");
+      const connection = await repos.connections.getById(userId, connectionId);
+      if (!connection.ok) return connection;
+      const c = connection.value;
+      const provider = await repos.providers.getById(c.providerId);
+      const meters = await repos.meters.listByConnection(userId, connectionId);
+      const meter = meters.find((m) => m.removedAt === null) ?? null;
+      const rawData = await repos.tariffs.loadForProvider(c.providerId);
+      if (rawData.synthetic && isProduction()) return err("UNAVAILABLE", "Synthetic tariff data cannot be used in production.");
+      const today = toDateKey(now());
+      const base: CycleBase = {
+        connection: { id: c.id, nickname: c.nickname, providerName: provider?.name ?? null, providerCode: provider?.code ?? null },
+        meter: meter && { id: meter.id, serialNumber: meter.serialNumber, meteringMode: meter.meteringMode, multiplier: meter.multiplier, installedAt: meter.installedAt },
+        today,
+        synthetic: rawData.synthetic,
+      };
+      if (!meter) return ok({ ...base, state: "no_meter" });
+      const registers: MeterRegisterKind[] = meter.meteringMode === "time_of_use" ? ["peak", "off_peak"] : ["total"];
+
+      // --- Start of the cycle -----------------------------------------------------------
+      const bills = (await repos.bills.list(userId, { connectionId })).filter((b) => b.readingDate !== null);
+      const lastBill = bills.sort((a, b) => b.readingDate!.localeCompare(a.readingDate!) || b.billingMonth.localeCompare(a.billingMonth))[0] ?? null;
+      let start: CycleStart | null = null;
+      if (lastBill) {
+        const values = registers.map((register) => ({ register, value: lastBill.registers.find((r) => r.register === register)?.currentReading ?? null }));
+        if (values.every((v) => v.value !== null)) {
+          start = {
+            date: lastBill.readingDate!,
+            values: values as CycleRegisterValue[],
+            source: "bill",
+            bill: { id: lastBill.id, billingMonth: lastBill.billingMonth },
+          };
+        }
+      }
+      if (!start) {
+        const entered = userStart(request, registers, today, meter);
+        if (entered.state === "error" || entered.state === "missing") {
+          return ok({
+            ...base,
+            state: "needs_start",
+            reason: lastBill ? "bill_without_reading" : "no_bill",
+            lastBill: lastBill && { id: lastBill.id, billingMonth: lastBill.billingMonth },
+            error: entered.state === "error" ? entered.message : null,
+          });
+        }
+        start = entered.start;
+      }
+      // The start reading must belong to the meter in place now (each meter is estimated separately).
+      if (meter.installedAt !== null && meter.installedAt > start.date) return ok({ ...base, state: "meter_changed", start });
+
+      // --- Usage so far ----------------------------------------------------------------
+      const readings = effectiveReadings((await repos.readings.listByConnection(userId, connectionId)).filter((r) => r.meterId === meter.id));
+      const after = readings.filter((r) => toDateKey(Date.parse(r.readAt)) > start.date);
+      const latest = after.at(-1);
+      if (!latest) return ok({ ...base, state: "needs_reading", start });
+      const latestInfo = {
+        readingId: latest.id,
+        date: toDateKey(Date.parse(latest.readAt)),
+        values: latest.values.filter((v) => registers.includes(v.register)).map((v) => ({ register: v.register, value: v.value })),
+      };
+      const consumed = new Map<MeterRegisterKind, string>();
+      const conflicts: MeterRegisterKind[] = [];
+      for (const register of registers) {
+        const current = latest.values.find((v) => v.register === register);
+        const startValue = start.values.find((v) => v.register === register)!;
+        if (!current) {
+          conflicts.push(register);
+          continue;
+        }
+        // A rollover on any reading since the start wraps the dial once.
+        const rolled = after.map((r) => r.values.find((v) => v.register === register)).find((v) => v?.rolledOver);
+        const diff = registerDifference(
+          { register, value: startValue.value, rolledOver: false, dialDigits: null },
+          { ...current, rolledOver: Boolean(rolled), dialDigits: rolled?.dialDigits ?? null } satisfies ReadingValue,
+        );
+        if (diff === null) conflicts.push(register);
+        else consumed.set(register, format(roundTo(mul({ v: diff, s: 2 }, mustScaled(meter.multiplier)), 2)));
+      }
+      if (conflicts.length) return ok({ ...base, state: "reading_conflict", start, latest: latestInfo, registers: conflicts });
+      const units: EstimateInput["units"] =
+        meter.meteringMode === "time_of_use"
+          ? { kind: "time_of_use", peak: consumed.get("peak")!, offPeak: consumed.get("off_peak")! }
+          : { kind: "total", total: consumed.get("total")! };
+      const totalUnits = format([...consumed.values()].map((u) => mustScaled(u)).reduce(add));
+      const usage: CycleUsage = { latest: latestInfo, units, totalUnits, days: daysBetween(start.date, latestInfo.date) };
+
+      // --- Next reading date (confirmed by the user) -------------------------------------
+      const suggested = [addDays(start.date, 30), addDays(latestInfo.date, 1)].sort().at(-1)!;
+      const next = request.nextReadingDate?.trim();
+      if (!next) return ok({ ...base, state: "needs_next_date", start, usage, suggestedNextReadingDate: suggested, error: null });
+      const nextError = !isDateKey(next)
+        ? "Enter the next reading date as a date."
+        : next < latestInfo.date
+          ? "The next reading date cannot be before your latest reading."
+          : daysBetween(start.date, next) > MAX_CYCLE_DAYS
+            ? `The next reading date must be within ${MAX_CYCLE_DAYS} days of the cycle start.`
+            : null;
+      if (nextError) return ok({ ...base, state: "needs_next_date", start, usage, suggestedNextReadingDate: suggested, error: nextError });
+
+      const billingMonth = toMonthKey(next);
+      const outcome = await run(userId, connectionId, meter, { period: { start: start.date, end: latestInfo.date }, billingMonth, units, mdiKw: null });
+      if (!outcome.ok) return outcome;
+      return ok({ ...base, state: "estimate", start, usage, nextReadingDate: next, billingMonth, outcome: outcome.value });
+    },
+
+    /** Read-only tariff reference for the given providers (approved rows only). */
+    async tariffOverview(userId: string, providerIds: string[]): Promise<Result<TariffOverview>> {
+      if (!userId) return err("UNAUTHENTICATED", "Sign in to see tariffs.");
+      const providers: TariffOverview["providers"] = [];
+      let synthetic = false;
+      let taxRules: TariffOverview["taxRules"] = [];
+      for (const providerId of [...new Set(providerIds)]) {
+        const provider = await repos.providers.getById(providerId);
+        if (!provider) continue;
+        const data = await tariffData(providerId);
+        if (!data.ok) return data;
+        const d = data.value;
+        synthetic ||= d.synthetic;
+        const source = (id: string | null) => (id ? (d.sources.find((s) => s.id === id) ?? null) : null);
+        providers.push({
+          provider,
+          versions: d.versions
+            .filter((v) => v.providerId === providerId)
+            .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))
+            .map((v) => ({ ...v, source: source(v.sourceId) })),
+          adjustments: d.adjustments.filter((a) => a.providerIds.includes(providerId)).map((a) => ({ ...a, source: source(a.sourceId) })),
+        });
+        taxRules = d.taxRules.map((t) => ({ ...t, source: source(t.sourceId) }));
+      }
+      return ok({ synthetic, providers, taxRules });
+    },
+
     /** "Estimated charges before taxes" for one meter and one reading period. */
     async estimate(userId: string, raw: unknown): Promise<Result<EstimateOutcome>> {
       const parsed = validateDeep(estimateRequestSchema, raw);
@@ -177,4 +407,22 @@ function unitsFromBill(bill: BillRecord, meter: MeterRecord): EstimateInput["uni
   if (bill.unitsBilled) return { kind: "total", total: bill.unitsBilled };
   const total = consumed("total");
   return total ? { kind: "total", total: toUnits(total) } : null;
+}
+
+type UserStart = { state: "missing" } | { state: "error"; message: string } | { state: "ok"; start: CycleStart };
+
+/** A cycle start entered on the estimate screen (used only when no bill gives one). */
+function userStart(request: CycleRequest, registers: MeterRegisterKind[], today: DateKey, meter: MeterRecord): UserStart {
+  const date = request.startDate?.trim() ?? "";
+  const raw: Partial<Record<MeterRegisterKind, string>> = { total: request.startTotal, peak: request.startPeak, off_peak: request.startOffPeak };
+  const values = registers.map((register) => ({ register, value: raw[register]?.trim().replace(/,/g, "") ?? "" }));
+  if (!date && values.every((v) => !v.value)) return { state: "missing" };
+  if (!isDateKey(date)) return { state: "error", message: "Enter the date of the start reading." };
+  if (date > today) return { state: "error", message: "The start date cannot be in the future." };
+  if (meter.installedAt !== null && date < meter.installedAt) return { state: "error", message: "The start date is before this meter was installed." };
+  if (values.some((v) => !READING_VALUE.test(v.value))) return { state: "error", message: "Enter the start reading as a number, up to 2 decimals." };
+  return {
+    state: "ok",
+    start: { date, values: values.map((v) => ({ register: v.register, value: format(mustScaled(v.value), 2) })), source: "user", bill: null },
+  };
 }

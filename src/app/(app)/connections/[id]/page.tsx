@@ -1,4 +1,4 @@
-import { ArrowLeft, Gauge, History, Lock, ReceiptText, Replace, TrendingUp, Wrench } from "lucide-react";
+import { ArrowLeft, Calculator, Gauge, History, Lock, ReceiptText, Replace, TrendingUp, Wrench } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -123,6 +123,7 @@ async function ConnectionDetail({ params }: { params: Promise<{ id: string }> })
             <ul className="space-y-1">
               {[
                 { icon: History, href: `/connections/${c.id}/timeline`, title: "Timeline & usage", text: "Readings, bills and meter changes with usage charts." },
+                { icon: Calculator, href: `/connections/${c.id}/estimate`, title: "Bill estimate", text: "Estimated charges before taxes for the current cycle." },
                 { icon: Gauge, href: `/readings?connection=${c.id}`, title: "Record a reading", text: "Add a meter reading, with an optional photo." },
                 { icon: ReceiptText, href: `/bills/new?connection=${c.id}`, title: "Add a bill", text: "Upload a photo or PDF, or enter it manually." },
                 { icon: Replace, href: `/connections/${c.id}/meter/replace`, title: "Replace meter", text: "The provider installed a new meter." },

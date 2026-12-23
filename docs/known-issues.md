@@ -73,6 +73,10 @@ cannot prove the following:
 |---|---|
 | P3-1 | **No real rate is approved.** The tariff tables are empty in every environment; the mock uses synthetic rates. Real rates arrive only after owner approval, through a new migration, mirrored in `src/data/reference/approved-tariffs.ts` (the worked-example tests then run). |
 | P3-2 | Electricity duty, PTV fee, debt service surcharge and further tax are listed as "not included, unconfirmed". Rupee budgets stay off until each is confirmed as charged or not (see the tariff review). |
-| P3-3 | Long billing periods are pro-rated to the days of the billing month (S.R.O. Annex-V wording); the Consumer Service Manual example uses 30 days. Marked as a derived rule; owner to decide. |
-| P3-4 | No estimate UI yet: the service and engine exist; the forecast and budget are not started (by instruction). |
+| P3-3 | Long billing periods are pro-rated to the days of the billing month (decided). When the Consumer Service Manual's 30-day method gives a different total or slab, the estimate shows a note with both. |
+| P3-4 | The estimate screen prices the usage **so far** (cycle start to latest reading), billed in the month of the next reading date the user confirms. It does not project usage: the forecast and budget are not started (by instruction). |
+| P3-6 | The demo seed's bill registers (e.g. "Home (Demo)") do not line up with its meter readings, so the demo cycle's "usage so far" is not realistic. The demo Home is 5 kW without time-of-use readings, so its estimate is refused anyway. E2E tests create their own connection. |
+| P3-7 | The uncertain-start note shows ISO dates (e.g. 2026-02-01) because it is built in the domain layer; the cards around it use formatted dates. |
+| P3-8 | The Tariffs page lists tax rules once, from the last provider loaded (tax rules are not provider-specific except for exclusions, which are shown per provider). |
+| P3-9 | In this Windows environment, Vitest 5's default reporter sometimes fails every file at collection ("Cannot read properties of undefined (reading 'config')"). `--reporter=json --outputFile=<file>` runs the same tests normally (`--reporter=dot` sometimes works, sometimes not). CI (Linux) is unaffected. |
 | P3-5 | Residential status, prepaid and net metering are user-declared. The app does not check them against usage history. |

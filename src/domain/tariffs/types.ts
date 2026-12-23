@@ -2,8 +2,9 @@ import type { MeterRegisterKind } from "@/domain/connections/types";
 import type { DateKey, MonthKey } from "@/domain/shared/time";
 
 /**
- * Tariff reference data — mirrors migration 0015 (tariff_sources,
- * tariff_versions, tariff_charges, tariff_adjustments, tax_rules).
+ * Tariff reference data — mirrors migrations 0015 and 0016 (tariff_sources,
+ * tariff_versions, tariff_charges, tariff_peak_periods, tariff_adjustments,
+ * tax_rules).
  *
  * Rates are decimal strings (Rs, up to 4 decimals) and never JS numbers.
  * Only APPROVED rows may ever produce an estimate: the database hides other
@@ -73,10 +74,31 @@ export interface TariffVersion extends Reviewed {
   effectiveTo: DateKey | null;
   /** stated in the source, or derived from it (shown as a derived rule). */
   effectiveFromBasis: "stated" | "derived";
+  /**
+   * Set when the start date is not stated: the version started on some day in
+   * [effectiveFrom, effectiveFromUncertainUntil). Periods touching that window
+   * are also estimated under the version that ended on effectiveFrom.
+   */
+  effectiveFromUncertainUntil: DateKey | null;
   /** Rs per month where no fixed charge applies; null = unavailable. */
   minimumChargeSinglePhase: string | null;
   minimumChargeThreePhase: string | null;
   charges: TariffCharge[];
+  /** Peak hours (time of use), for display only. */
+  peakPeriods: TariffPeakPeriod[];
+}
+
+/** Peak hours for calendar months monthFrom..monthTo (inclusive; may wrap the year end), local time [startsAt, endsAt). */
+export interface TariffPeakPeriod {
+  id: string;
+  sourceId: string;
+  monthFrom: number;
+  monthTo: number;
+  /** "HH:MM" */
+  startsAt: string;
+  endsAt: string;
+  sourcePage: string | null;
+  notes: string | null;
 }
 
 export interface TariffAdjustment extends Reviewed {
@@ -110,6 +132,12 @@ export interface TaxRule extends Reviewed {
 }
 
 export interface TariffData {
+  /**
+   * True only for the made-up rates used in development and tests. The
+   * estimate service refuses synthetic data in production, and the UI shows a
+   * "SYNTHETIC — not real rates" banner whenever it is set.
+   */
+  synthetic: boolean;
   sources: TariffSource[];
   versions: TariffVersion[];
   adjustments: TariffAdjustment[];
@@ -119,6 +147,7 @@ export interface TariffData {
 /** Only approved rows. Applied by the repository's callers and again by the engine. */
 export function approvedOnly(data: TariffData): TariffData {
   return {
+    synthetic: data.synthetic,
     sources: data.sources,
     versions: data.versions.filter((v) => v.status === "approved"),
     adjustments: data.adjustments.filter((a) => a.status === "approved"),

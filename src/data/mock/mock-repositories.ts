@@ -273,6 +273,7 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
     async loadForProvider(providerId) {
       const copy = structuredClone(tariffData);
       return {
+        synthetic: copy.synthetic,
         sources: copy.sources,
         versions: copy.versions.filter((v) => v.providerId === providerId),
         adjustments: copy.adjustments.filter((a) => a.providerIds.includes(providerId)),

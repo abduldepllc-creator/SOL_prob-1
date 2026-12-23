@@ -15,14 +15,14 @@ import { createTestContext } from "../../support/test-repositories";
 const [demo, neighbour] = DEMO_ACCOUNTS;
 const HOME = "e0000000-0000-4000-8000-000000000001";
 
-async function setup(options: { tariffs?: ReturnType<typeof syntheticTariffData> } = {}) {
+async function setup(options: { tariffs?: ReturnType<typeof syntheticTariffData>; production?: boolean } = {}) {
   const ctx = createTestContext();
   const repos = options.tariffs ? { ...ctx.repos, tariffs: { loadForProvider: async () => structuredClone(options.tariffs!) } } : ctx.repos;
   const connections = createConnectionService({ repos: ctx.repos, protector: ctx.protector });
   const files = createMockFileStorage({ mode: "memory", root: ".data/test-uploads" });
   const documents = createDocumentService({ repos: ctx.repos, files, logger: { error: () => undefined, warn: () => undefined } });
   const bills = createBillService({ repos: ctx.repos, protector: ctx.protector, documents });
-  const service = createEstimateService({ repos });
+  const service = createEstimateService({ repos, now: () => Date.parse("2026-12-24T12:00:00+05:00"), isProduction: () => options.production ?? false });
   const created = await connections.create(demo.id, {
     nickname: "Flat",
     providerId: "b1000000-0000-4000-8000-000000000001",
@@ -143,5 +143,159 @@ describe("estimate service", () => {
     if (!only.ok) throw new Error("bill");
     const result = await service.backtestBill(demo.id, only.value.id);
     expect(result).toMatchObject({ ok: true, value: { outcome: { status: "unavailable", reason: "period_unknown" }, comparisons: [] } });
+  });
+
+  it("refuses synthetic tariff data in production", async () => {
+    const { service, connectionId, meterId } = await setup({ production: true });
+    expect(await service.estimate(demo.id, request(connectionId, meterId))).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
+    expect(await service.currentCycle(demo.id, connectionId)).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
+    expect(await service.tariffOverview(demo.id, [LESCO])).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
+  });
+});
+
+const LESCO = "b1000000-0000-4000-8000-000000000001";
+
+describe("estimate service: current cycle", () => {
+  let seq = 0;
+  async function reading(ctx: Awaited<ReturnType<typeof setup>>, readAt: string, value: string, extra: Partial<{ status: "confirmed" | "unconfirmed"; meterId: string }> = {}) {
+    const id = `f0000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
+    const r = await ctx.repos.readings.create(demo.id, {
+      id,
+      connectionId: ctx.connectionId,
+      meterId: extra.meterId ?? ctx.meterId,
+      readAt,
+      kind: "regular",
+      source: "manual_entry",
+      status: extra.status ?? "confirmed",
+      supersedesId: null,
+      correctionReason: null,
+      notes: null,
+      values: [{ register: "total", value, rolledOver: false, dialDigits: null }],
+    });
+    if (!r.ok) throw new Error(JSON.stringify(r.error));
+  }
+  const billWithReading = (ctx: Awaited<ReturnType<typeof setup>>, readingDate: string, currentReading: string | undefined) =>
+    ctx.bills.create(demo.id, {
+      connectionId: ctx.connectionId,
+      billingMonth: readingDate.slice(0, 7),
+      readingDate,
+      amountPayablePaisa: "1,000",
+      registers: currentReading ? { total: { previousReading: "", currentReading } } : {},
+      lineItems: [],
+    });
+
+  it("asks for a start when there is no bill, and validates what the user enters", async () => {
+    const ctx = await setup();
+    expect(await ctx.service.currentCycle(demo.id, ctx.connectionId)).toMatchObject({ ok: true, value: { state: "needs_start", reason: "no_bill", error: null, synthetic: true } });
+    const future = await ctx.service.currentCycle(demo.id, ctx.connectionId, { startDate: "2027-01-01", startTotal: "1000" });
+    expect(future).toMatchObject({ ok: true, value: { state: "needs_start", error: expect.stringMatching(/future/) } });
+    const bad = await ctx.service.currentCycle(demo.id, ctx.connectionId, { startDate: "2026-12-01", startTotal: "abc" });
+    expect(bad).toMatchObject({ ok: true, value: { state: "needs_start", error: expect.stringMatching(/number/) } });
+  });
+
+  it("starts from the last bill's printed present reading and reading date", async () => {
+    const ctx = await setup();
+    expect((await billWithReading(ctx, "2026-11-24", "1000")).ok).toBe(true);
+    const needs = await ctx.service.currentCycle(demo.id, ctx.connectionId);
+    expect(needs).toMatchObject({ ok: true, value: { state: "needs_reading", start: { date: "2026-11-24", source: "bill", values: [{ register: "total" }] } } });
+
+    // A reading on the bill's own reading day does not count; a later one does.
+    await reading(ctx, "2026-11-24T18:00:00+05:00", "1003");
+    await reading(ctx, "2026-12-20T09:00:00+05:00", "1150.50");
+    await reading(ctx, "2026-12-22T09:00:00+05:00", "1300", { status: "unconfirmed" });
+    const cycle = await ctx.service.currentCycle(demo.id, ctx.connectionId);
+    if (!cycle.ok || cycle.value.state !== "needs_next_date") throw new Error(JSON.stringify(cycle));
+    expect(cycle.value.usage).toMatchObject({ totalUnits: "150.5", days: 26, latest: { date: "2026-12-20" }, units: { kind: "total", total: "150.5" } });
+    expect(cycle.value.suggestedNextReadingDate).toBe("2026-12-24");
+  });
+
+  it("estimates the usage so far once the next reading date is confirmed; its month is the billing month", async () => {
+    const ctx = await setup();
+    await billWithReading(ctx, "2026-11-24", "1000");
+    await reading(ctx, "2026-12-20T09:00:00+05:00", "1150");
+    const cycle = await ctx.service.currentCycle(demo.id, ctx.connectionId, { nextReadingDate: "2026-12-24" });
+    if (!cycle.ok || cycle.value.state !== "estimate") throw new Error(JSON.stringify(cycle));
+    expect(cycle.value.billingMonth).toBe("2026-12");
+    expect(cycle.value.outcome).toMatchObject({ status: "estimated", estimates: [{ version: { code: "SYNTHETIC-B" }, billedUnits: "150" }] });
+    const before = await ctx.service.currentCycle(demo.id, ctx.connectionId, { nextReadingDate: "2026-12-10" });
+    expect(before).toMatchObject({ ok: true, value: { state: "needs_next_date", error: expect.stringMatching(/before your latest reading/) } });
+  });
+
+  it("uses a start the user enters when there is no bill", async () => {
+    const ctx = await setup();
+    await reading(ctx, "2026-12-20T09:00:00+05:00", "560");
+    const cycle = await ctx.service.currentCycle(demo.id, ctx.connectionId, { startDate: "2026-11-30", startTotal: "500", nextReadingDate: "2026-12-30" });
+    expect(cycle).toMatchObject({ ok: true, value: { state: "estimate", start: { source: "user", date: "2026-11-30", values: [{ value: "500.00" }] }, usage: { totalUnits: "60" } } });
+  });
+
+  it("asks for a start when the last bill has no present reading", async () => {
+    const ctx = await setup();
+    await billWithReading(ctx, "2026-11-24", undefined);
+    expect(await ctx.service.currentCycle(demo.id, ctx.connectionId)).toMatchObject({ ok: true, value: { state: "needs_start", reason: "bill_without_reading" } });
+  });
+
+  it("shows a neutral conflict when the latest reading is below the bill's reading", async () => {
+    const ctx = await setup();
+    await billWithReading(ctx, "2026-11-24", "1000");
+    await reading(ctx, "2026-12-20T09:00:00+05:00", "990");
+    expect(await ctx.service.currentCycle(demo.id, ctx.connectionId, { nextReadingDate: "2026-12-24" })).toMatchObject({
+      ok: true,
+      value: { state: "reading_conflict", registers: ["total"], latest: { values: [{ value: "990" }] } },
+    });
+  });
+
+  it("refuses when the meter in place now was installed after the cycle start (each meter separately)", async () => {
+    const ctx = await setup();
+    await billWithReading(ctx, "2026-11-24", "1000");
+    const replacedLater = createEstimateService({
+      repos: {
+        ...ctx.repos,
+        meters: {
+          ...ctx.repos.meters,
+          listByConnection: async (userId: string, connectionId: string) =>
+            (await ctx.repos.meters.listByConnection(userId, connectionId)).map((m) => ({ ...m, installedAt: "2026-12-01" })),
+        },
+      },
+      now: () => Date.parse("2026-12-24T12:00:00+05:00"),
+      isProduction: () => false,
+    });
+    expect(await replacedLater.currentCycle(demo.id, ctx.connectionId)).toMatchObject({ ok: true, value: { state: "meter_changed", start: { date: "2026-11-24" } } });
+  });
+
+  it("does not let a user start predate the meter", async () => {
+    const ctx = await setup();
+    const fresh = createEstimateService({
+      repos: {
+        ...ctx.repos,
+        meters: {
+          ...ctx.repos.meters,
+          listByConnection: async (userId: string, connectionId: string) =>
+            (await ctx.repos.meters.listByConnection(userId, connectionId)).map((m) => ({ ...m, installedAt: "2026-12-01" })),
+        },
+      },
+      now: () => Date.parse("2026-12-24T12:00:00+05:00"),
+      isProduction: () => false,
+    });
+    const early = await fresh.currentCycle(demo.id, ctx.connectionId, { startDate: "2026-11-01", startTotal: "1" });
+    expect(early).toMatchObject({ ok: true, value: { state: "needs_start", error: expect.stringMatching(/before this meter was installed/) } });
+  });
+
+  it("treats another user's connection as not found", async () => {
+    const ctx = await setup();
+    expect(await ctx.service.currentCycle(neighbour.id, ctx.connectionId)).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+    expect(await ctx.service.currentCycle(demo.id, "not-a-uuid")).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+  });
+});
+
+describe("estimate service: tariff overview", () => {
+  it("lists approved versions only, with their sources, and flags synthetic data", async () => {
+    const { service } = await setup();
+    const result = await service.tariffOverview(demo.id, [LESCO, LESCO, "b1000000-0000-4000-8000-0000000000ff"]);
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    expect(result.value.synthetic).toBe(true);
+    expect(result.value.providers).toHaveLength(1);
+    expect(result.value.providers[0].versions.map((v) => v.code)).toEqual(["SYNTHETIC-B", "SYNTHETIC-A"]);
+    expect(result.value.providers[0].versions[0].source?.title).toMatch(/SYNTHETIC/);
+    expect(JSON.stringify(result.value)).not.toMatch(/DRAFT|99\.0/);
   });
 });

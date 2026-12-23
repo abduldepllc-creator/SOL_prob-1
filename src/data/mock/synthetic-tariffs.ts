@@ -1,5 +1,5 @@
 import { PROVIDERS } from "@/data/reference/providers";
-import type { TariffCharge, TariffData, TariffVersion } from "@/domain/tariffs/types";
+import type { TariffCharge, TariffData, TariffPeakPeriod, TariffVersion } from "@/domain/tariffs/types";
 
 /**
  * SYNTHETIC TARIFF DATA — NOT REAL RATES.
@@ -9,6 +9,13 @@ import type { TariffCharge, TariffData, TariffVersion } from "@/domain/tariffs/t
  * obviously fake number, and the source says so. Real rates are loaded only
  * after the owner approves them (docs/tariff-review-2026.md), through a new
  * migration — never from this file.
+ *
+ * Dates mirror the real situation (docs/tariff-review-2026.md §2), not its rates:
+ *   SYNTHETIC-A  [2026-01-01, 2026-02-01)  start stated
+ *   SYNTHETIC-B  [2026-02-01, 2027-01-13)  start derived, uncertain until 2026-03-01
+ *                (like V2, S.R.O. 279: "notify immediately"); ends where the
+ *                Annex-B-1 tariff would begin, with NO approved successor, so
+ *                periods past 2027-01-13 show the "not covered" days.
  *
  * Also contains DRAFT rows with absurd rates (99.00) that must never appear
  * in any estimate: tests use them to prove unapproved data is ignored.
@@ -34,6 +41,12 @@ const perConnection = (amount: string) => ({ fixedCharge: amount, fixedChargeBas
 const perKw = (amount: string) => ({ fixedCharge: amount, fixedChargeBasis: "per_kw_sanctioned" as const, billingDemandShare: null });
 const demand = (amount: string, share: string) => ({ fixedCharge: amount, fixedChargeBasis: "per_kw_billing_demand" as const, billingDemandShare: share });
 
+/** Synthetic peak hours: deliberately odd times so they cannot be mistaken for real ones. */
+const peakPeriods = (): TariffPeakPeriod[] => [
+  { id: id("5f000000"), sourceId: SYNTHETIC_SOURCE_ID, monthFrom: 11, monthTo: 4, startsAt: "17:07", endsAt: "21:07", sourcePage: "synthetic", notes: "SYNTHETIC" },
+  { id: id("5f000000"), sourceId: SYNTHETIC_SOURCE_ID, monthFrom: 5, monthTo: 10, startsAt: "18:07", endsAt: "22:07", sourcePage: "synthetic", notes: "SYNTHETIC" },
+];
+
 const approved = { status: "approved" as const, approvedAt: "2026-12-24T00:00:00.000Z", approvedBy: "synthetic fixture", notes: "SYNTHETIC — not a real tariff." };
 const draft = { status: "draft" as const, approvedAt: null, approvedBy: null, notes: "SYNTHETIC DRAFT — must never be used." };
 
@@ -47,8 +60,10 @@ function versionsFor(providerId: string): TariffVersion[] {
       id: id("5a000000"),
       code: "SYNTHETIC-A",
       effectiveFrom: "2026-01-01",
-      effectiveTo: "2026-02-15",
+      effectiveTo: "2026-02-01",
       effectiveFromBasis: "stated",
+      effectiveFromUncertainUntil: null,
+      peakPeriods: peakPeriods(),
       charges: [
         ...lifeline,
         charge("protected", "total", "telescopic", "0", "100", "3.00"),
@@ -67,9 +82,11 @@ function versionsFor(providerId: string): TariffVersion[] {
       ...approved,
       id: id("5a000000"),
       code: "SYNTHETIC-B",
-      effectiveFrom: "2026-02-15",
-      effectiveTo: null,
+      effectiveFrom: "2026-02-01",
+      effectiveTo: "2027-01-13",
       effectiveFromBasis: "derived",
+      effectiveFromUncertainUntil: "2026-03-01",
+      peakPeriods: peakPeriods(),
       charges: [
         ...lifeline.map((c) => ({ ...c, id: id("5c000000") })),
         charge("protected", "total", "telescopic", "0", "100", "3.00", perKw("50.00")),
@@ -91,6 +108,8 @@ function versionsFor(providerId: string): TariffVersion[] {
       effectiveFrom: "2026-01-01",
       effectiveTo: null,
       effectiveFromBasis: "stated",
+      effectiveFromUncertainUntil: null,
+      peakPeriods: [],
       charges: ["lifeline", "protected", "unprotected"]
         .map((rc) => charge(rc as TariffCharge["rateClass"], "total", "whole_slab", "0", null, "99.00", perConnection("9999.00")))
         .concat([charge("time_of_use", "peak", "whole_slab", "0", null, "99.00"), charge("time_of_use", "off_peak", "whole_slab", "0", null, "99.00")]),
@@ -101,6 +120,7 @@ function versionsFor(providerId: string): TariffVersion[] {
 export function syntheticTariffData(): TariffData {
   const providerIds = PROVIDERS.map((p) => p.id);
   return {
+    synthetic: true,
     sources: [
       {
         id: SYNTHETIC_SOURCE_ID,

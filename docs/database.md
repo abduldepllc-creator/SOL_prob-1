@@ -25,13 +25,14 @@ All schema changes live in `supabase/migrations/` and are applied in filename or
 | `20261224000100_meter_periods_no_overlap.sql` | Exclusion constraint `meters_no_overlapping_periods`: a connection's meters cover non-overlapping `[installed_at, removed_at)` ranges (null = unbounded) |
 | `20261224000200_reference_data_and_tariff_status.sql` | Providers (adds TESCO, HAZECO) and categories delivered by migration; retires the three residential sub-categories; `residential_status` enum and connection columns (`residential_status`, `residential_status_confirmed_at`, `residential_status_hint`, `is_prepaid`, `has_net_metering`); `bills.mdi_kw` |
 | `20261224000300_tariff_reference.sql` | Tariff reference tables (**structure only, no rates**): `tariff_sources`, `tariff_versions`, `tariff_charges`, `tariff_adjustments`, `tariff_adjustment_providers`, `tax_rules`, `tax_rule_provider_exclusions`; approved-only RLS; freeze triggers |
+| `20261224000400_tariff_uncertain_start_and_peak_periods.sql` | `tariff_versions.effective_from_uncertain_until` (a start date that is not stated); `tariff_peak_periods` (display-only peak hours, approved-only RLS, frozen with the version); `tariff_sources_not_synthetic` (refuses the app's synthetic test sources). **No rates, no hours.** |
 
 Rules:
 
 - Name files `YYYYMMDDHHMMSS_snake_case.sql`. Timestamps must be unique and increasing. A unit test enforces this.
 - **The migrations above are frozen.** 0100–0600 were edited once, with approval, before they
   were ever applied to a Supabase project (Phase 1 corrections); 0700–1200 were frozen when
-  Phase 2 was committed; the three `20261224…` files were frozen when Phase 3 Part B was committed. Every schema change goes in a **new** migration file. A unit test
+  Phase 2 was committed; `20261224000100`–`000300` were frozen when Phase 3 Part B was committed, and `20261224000400` in round 3. Every schema change goes in a **new** migration file. A unit test
   stores a hash of each frozen file and fails if one changes, and fails if a migration file is
   missing from its list, so a new migration must be added there when it is committed.
 - **Lock every table down in the migration that creates it**: directly after `create table`,
@@ -120,6 +121,21 @@ Integrity:
   added, changed or removed. A correction is a new version.
 - No migration loads rates yet; a unit test fails if one does (change it deliberately when the
   owner approves real rates).
+
+### Uncertain start dates, peak periods, no synthetic data (0016)
+- `tariff_versions.effective_from_uncertain_until`: set when the source gives no start date. The
+  version is stored from the earliest day it can have started (so approved versions still never
+  overlap), and the true start lies in `[effective_from, effective_from_uncertain_until)`. Check:
+  after `effective_from`, not after `effective_to`, and only with `effective_from_basis = 'derived'`.
+  The estimate engine also shows the preceding version for any period touching the window.
+- `tariff_peak_periods`: `version_id`, `source_id` (its own source, since K-Electric's hours come
+  from KE's published schedule), `month_from`/`month_to` (1–12, may wrap the year end),
+  `starts_at`/`ends_at` (local time, `ends_at > starts_at`), source page, notes. Display only.
+  Same rules as `tariff_charges`: users see rows of approved versions only; rows of an approved
+  version cannot be added, changed or removed (`tariff_parent_status` now covers this table).
+- `tariff_sources_not_synthetic`: a source whose URL is on the reserved `.invalid` domain or whose
+  title contains "synthetic" is refused, so the mock adapter's synthetic rates can never be
+  loaded into a real database.
 
 ### `electricity_connections`
 The supply point on the bill.

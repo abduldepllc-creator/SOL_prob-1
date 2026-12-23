@@ -93,6 +93,7 @@ const ALLOWED = {
   tariff_adjustment_providers: { authenticated: ["SELECT"] },
   tax_rules: { authenticated: ["SELECT"] },
   tax_rule_provider_exclusions: { authenticated: ["SELECT"] },
+  tariff_peak_periods: { authenticated: ["SELECT"] },
   meter_setting_corrections: {
     authenticated: ["SELECT", ...cols("INSERT", "user_id", "connection_id", "meter_id", "setting", "new_value", "reason")],
   },
@@ -573,12 +574,16 @@ const connLeft = await db.query(`select (select count(*) from meter_readings whe
 check(Object.values(connLeft.rows[0]).every((n) => n === 0), "deleting a connection cascades through readings, corrections and bills", JSON.stringify(connLeft.rows[0]));
 
 // =====================================================================================
-// Phase 3: tariff reference data (migration 0015). No real rates: synthetic values only.
+// Phase 3: tariff reference data (migrations 0015, 0016). No real rates: made-up test values only.
 // =====================================================================================
 const LESCO = "b1000000-0000-4000-8000-000000000001";
 const RESIDENTIAL = "c1000000-0000-4000-8000-000000000001";
 const src = (await db.query(`insert into tariff_sources (title, url, issuer, checked_on)
-  values ('SYNTHETIC test source, not a tariff', 'https://example.invalid/synthetic', 'Test', '2026-12-24') returning id`)).rows[0].id;
+  values ('Test source for db:verify, not a tariff', 'https://tariff.example/not-a-tariff', 'Test', '2026-12-24') returning id`)).rows[0].id;
+await expectError("a source on the reserved .invalid domain (the app's synthetic data) cannot be stored",
+  () => db.query(`insert into tariff_sources (title, url, issuer, checked_on) values ('Test source', 'https://example.invalid/synthetic-tariff', 'Test', '2026-12-24')`), /tariff_sources_not_synthetic/);
+await expectError("a source titled SYNTHETIC cannot be stored",
+  () => db.query(`insert into tariff_sources (title, url, issuer, checked_on) values ('SYNTHETIC TEST DATA', 'https://tariff.example/x', 'Test', '2026-12-24')`), /tariff_sources_not_synthetic/);
 const versionSql = (code, from, to = null) => `insert into tariff_versions (code, provider_id, tariff_category_id, source_id, effective_from, effective_to, effective_from_basis)
   values ('${code}', '${LESCO}', '${RESIDENTIAL}', '${src}', '${from}', ${to ? `'${to}'` : "null"}, 'stated') returning id`;
 const chargeSql = (version, from, to, rate) => `insert into tariff_charges (version_id, rate_class, register, slab_method, from_units, to_units, energy_rate)
@@ -592,7 +597,7 @@ check((await asUser(A, `select id from tariff_versions`)).length === 0, "users c
 check((await asUser(A, `select id from tariff_charges`)).length === 0, "users cannot see the charges of a draft version", "draft charges visible");
 await expectError("anon cannot read tariff versions", () => as("anon", null, `select * from tariff_versions`), /permission denied/);
 for (const [label, sql] of [
-  ["insert a tariff source", `insert into tariff_sources (title, url, issuer, checked_on) values ('x x x', 'https://x.invalid', 'xx', '2026-01-01')`],
+  ["insert a tariff source", `insert into tariff_sources (title, url, issuer, checked_on) values ('x x x', 'https://x.example', 'xx', '2026-01-01')`],
   ["insert a tariff version", versionSql("SYN-USER", "2031-01-01")],
   ["approve a tariff version", approveSql("tariff_versions", tv1)],
   ["insert a tariff charge", chargeSql(tv1, 500, 600, 9)],
@@ -656,6 +661,39 @@ await expectError("a tax rule that estimates needs a rate and a source",
   () => db.query(`insert into tax_rules (code, name, treatment, effective_from) values ('SYN-T2', 'xx', 'estimate', '2030-01-01')`), /tax_rules_estimate_needs_rate_and_source/);
 await db.query(approveSql("tax_rules", tax));
 await expectError("an approved tax rule's rate is frozen", () => db.query(`update tax_rules set rate_percent = 2 where id = '${tax}'`), /frozen/);
+
+// Migration 0016: uncertain start window and peak periods.
+await expectError("an uncertain window must end after the start",
+  () => db.query(`insert into tariff_versions (code, provider_id, tariff_category_id, source_id, effective_from, effective_from_basis, effective_from_uncertain_until)
+    values ('SYN-UW1', '${LESCO}', '${RESIDENTIAL}', '${src}', '2034-02-01', 'derived', '2034-02-01')`), /tariff_versions_uncertain_window/);
+await expectError("an uncertain window needs a derived start date",
+  () => db.query(`insert into tariff_versions (code, provider_id, tariff_category_id, source_id, effective_from, effective_from_basis, effective_from_uncertain_until)
+    values ('SYN-UW2', '${LESCO}', '${RESIDENTIAL}', '${src}', '2034-02-01', 'stated', '2034-03-01')`), /tariff_versions_uncertain_window/);
+await expectError("an uncertain window cannot run past the version's end",
+  () => db.query(`insert into tariff_versions (code, provider_id, tariff_category_id, source_id, effective_from, effective_to, effective_from_basis, effective_from_uncertain_until)
+    values ('SYN-UW3', '${LESCO}', '${RESIDENTIAL}', '${src}', '2034-02-01', '2034-02-15', 'derived', '2034-03-01')`), /tariff_versions_uncertain_window/);
+const tvPrev = (await db.query(versionSql("SYN-PREV", "2035-01-01", "2035-02-01"))).rows[0].id;
+await db.query(chargeSql(tvPrev, 0, null, 1));
+await db.query(approveSql("tariff_versions", tvPrev));
+const tvUncertain = (await db.query(`insert into tariff_versions (code, provider_id, tariff_category_id, source_id, effective_from, effective_from_basis, effective_from_uncertain_until)
+  values ('SYN-UNCERTAIN', '${LESCO}', '${RESIDENTIAL}', '${src}', '2035-02-01', 'derived', '2035-03-01') returning id`)).rows[0].id;
+await db.query(chargeSql(tvUncertain, 0, null, 2));
+const peakSql = (version, from, to) => `insert into tariff_peak_periods (version_id, source_id, month_from, month_to, starts_at, ends_at)
+  values ('${version}', '${src}', ${from}, ${to}, '17:00', '21:00')`;
+await db.query(peakSql(tvUncertain, 12, 2));
+await expectError("a peak period must end after it starts",
+  () => db.query(`insert into tariff_peak_periods (version_id, source_id, month_from, month_to, starts_at, ends_at) values ('${tvUncertain}', '${src}', 3, 5, '22:00', '18:00')`), /tariff_peak_periods_times/);
+await expectError("a peak period month must be 1 to 12", () => db.query(peakSql(tvUncertain, 0, 2)), /tariff_peak_periods_month_from/);
+check((await asUser(A, `select id from tariff_peak_periods`)).length === 0, "users cannot see the peak periods of a draft version", "draft peak periods visible");
+await expectError("users cannot insert a peak period", () => asUser(A, peakSql(tvUncertain, 3, 5)), /permission denied/);
+await db.query(approveSql("tariff_versions", tvUncertain));
+pass("a version with an uncertain start is approved next to its predecessor without overlapping it");
+check((await asUser(A, `select month_from, month_to from tariff_peak_periods`)).length === 1, "users see the peak periods of an approved version", "approved peak periods hidden");
+await expectError("peak periods of an approved version are frozen",
+  () => db.query(`update tariff_peak_periods set ends_at = '22:00' where version_id = '${tvUncertain}'`), /frozen/);
+await expectError("peak periods cannot be added to an approved version", () => db.query(peakSql(tvUncertain, 3, 5)), /frozen/);
+await expectError("an approved version's uncertain window is frozen",
+  () => db.query(`update tariff_versions set effective_from_uncertain_until = '2035-02-15' where id = '${tvUncertain}'`), /approved rows are frozen/);
 
 // Migration 0014: bills.mdi_kw is writable by the owner; residential status needs a confirmation time.
 await expectError("a residential status without a confirmation time is rejected",

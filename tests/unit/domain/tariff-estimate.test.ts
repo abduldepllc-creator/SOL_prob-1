@@ -71,7 +71,7 @@ describe("estimate engine: a complete synthetic estimate", () => {
 
 describe("estimate engine: unapproved data is never used", () => {
   it("ignores draft versions, adjustments and tax rules even when they are passed in", () => {
-    const outcome = estimated(estimateBill(data, input({ period: { start: "2027-03-01", end: "2027-03-31" }, billingMonth: "2027-04" })));
+    const outcome = estimated(estimateBill(data, input({ period: { start: "2026-06-01", end: "2026-07-01" }, billingMonth: "2026-07" })));
     const all = JSON.stringify(outcome);
     expect(outcome.estimates.map((e) => e.version.code)).toEqual(["SYNTHETIC-B"]);
     expect(all).not.toMatch(/99\.0|9999|DRAFT/);
@@ -155,7 +155,6 @@ describe("estimate engine: refuses cases without a confirmed rule", () => {
     ["lifeline above 100 units", input(units("101"), { residentialStatus: "lifeline", sanctionedLoadKw: "1.00" }), "status_does_not_fit"],
     ["lifeline on three-phase", input(units("40"), { residentialStatus: "lifeline", sanctionedLoadKw: "1.00", meterType: "three_phase" }), "status_does_not_fit"],
     ["lifeline above 1 kW", input(units("40"), { residentialStatus: "lifeline", sanctionedLoadKw: "1.50" }), "status_does_not_fit"],
-    ["protected above 200 units", input(units("201"), { residentialStatus: "protected" }), "status_does_not_fit"],
     ["readings that do not match the meter", input({ meteringMode: "time_of_use" }), "invalid_input"],
     ["an empty period", input({ period: { start: "2026-12-24", end: "2026-12-24" } }), "invalid_input"],
     ["negative units", input(units("-5")), "invalid_input"],
@@ -205,20 +204,13 @@ describe("estimate engine: time of use", () => {
 });
 
 describe("estimate engine: periods, versions and minimum charge", () => {
-  it("shows each version when the period touches more than one, without blending them", () => {
-    const outcome = estimated(estimateBill(data, input({ period: { start: "2026-02-01", end: "2026-03-01" }, billingMonth: "2026-03" })));
-    expect(outcome.estimates.map((e) => e.version.code)).toEqual(["SYNTHETIC-A", "SYNTHETIC-B"]);
-    expect(outcome.multipleVersionsNote).toMatch(/more than one tariff version/);
-    // Same units, each version's own rates: A has no fixed charge at 150 units, B does.
-    expect(outcome.estimates[0].lines.some((l) => l.kind === "fixed")).toBe(false);
-    expect(outcome.estimates[1].lines.some((l) => l.kind === "fixed")).toBe(true);
-  });
-
-  it("uses only the version in force on the period's days (half-open effective ranges)", () => {
-    const before = estimated(estimateBill(data, input({ period: { start: "2026-01-14", end: "2026-02-14" }, billingMonth: "2026-02" })));
-    expect(before.estimates.map((e) => e.version.code)).toEqual(["SYNTHETIC-A"]);
-    const after = estimated(estimateBill(data, input({ period: { start: "2026-02-15", end: "2026-03-15" }, billingMonth: "2026-03" })));
-    expect(after.estimates.map((e) => e.version.code)).toEqual(["SYNTHETIC-B"]);
+  it("uses only the version in force on the period's days (half-open: the end reading day is not a day of use)", () => {
+    const january = estimated(estimateBill(data, input({ period: { start: "2026-01-01", end: "2026-02-01" }, billingMonth: "2026-01" })));
+    expect(january.estimates.map((e) => e.version.code)).toEqual(["SYNTHETIC-A"]);
+    expect(january.uncertainStarts).toEqual([]);
+    const later = estimated(estimateBill(data, input({ period: { start: "2026-03-05", end: "2026-04-04" }, billingMonth: "2026-04" })));
+    expect(later.estimates.map((e) => e.version.code)).toEqual(["SYNTHETIC-B"]);
+    expect(later.multipleVersionsNote).toBeNull();
   });
 
   it("applies the minimum charge as a floor where no fixed charge applies (derived rule)", () => {
@@ -252,6 +244,138 @@ describe("estimate engine: periods, versions and minimum charge", () => {
     const e = only(estimateBill(data, input({ ...units("150"), period: { start: "2026-12-01", end: "2026-12-20" } })));
     expect(e).toMatchObject({ billedUnits: "150", carriedForwardUnits: null });
     expect(e.derivedRules).not.toContain("long_period_proration");
+  });
+});
+
+// SYNTHETIC-A ends 2026-02-01; SYNTHETIC-B is stored from 2026-02-01 (no overlap between
+// approved versions) with its true start uncertain until 2026-03-01, like V2 (S.R.O. 279).
+describe("estimate engine: February 2026 (a version whose start date is uncertain)", () => {
+  const feb = (start: string, end: string, billingMonth: string) => estimated(estimateBill(data, input({ period: { start, end }, billingMonth })));
+  const codes = (o: ReturnType<typeof feb>) => o.estimates.map((e) => [e.version.code, e.shownBecause]);
+
+  it("a cycle entirely inside February is shown under both versions, never blended", () => {
+    const o = feb("2026-02-02", "2026-02-28", "2026-03");
+    expect(codes(o)).toEqual([
+      ["SYNTHETIC-A", "start_uncertain"],
+      ["SYNTHETIC-B", "in_force"],
+    ]);
+    expect(o.uncertainStarts).toEqual([{ versionCode: "SYNTHETIC-B", from: "2026-02-01", until: "2026-03-01", previousVersionCode: "SYNTHETIC-A" }]);
+    expect(o.multipleVersionsNote).toMatch(/SYNTHETIC-B started on a day between 2026-02-01 and 2026-02-28/);
+    expect(o.multipleVersionsNote).toMatch(/never blended/);
+    expect(o.coverage).toBeNull();
+    // Each version uses only its own rates: A has no fixed charge at 150 units, B does.
+    expect(o.estimates[0].lines.some((l) => l.kind === "fixed")).toBe(false);
+    expect(o.estimates[1].lines.some((l) => l.kind === "fixed")).toBe(true);
+  });
+
+  it("a cycle starting in January and ending in February is shown under both", () => {
+    const o = feb("2026-01-15", "2026-02-14", "2026-02");
+    expect(codes(o)).toEqual([
+      ["SYNTHETIC-A", "in_force"],
+      ["SYNTHETIC-B", "in_force"],
+    ]);
+    expect(o.uncertainStarts).toHaveLength(1);
+    expect(o.multipleVersionsNote).toMatch(/shown under SYNTHETIC-A and SYNTHETIC-B separately/);
+  });
+
+  it("a cycle starting in February and ending in March is shown under both", () => {
+    const o = feb("2026-02-20", "2026-03-20", "2026-03");
+    expect(codes(o)).toEqual([
+      ["SYNTHETIC-A", "start_uncertain"],
+      ["SYNTHETIC-B", "in_force"],
+    ]);
+  });
+
+  it("a January cycle billed in February is shown under both (the billing month touches the window)", () => {
+    const o = feb("2026-01-01", "2026-01-31", "2026-02");
+    expect(codes(o)).toEqual([
+      ["SYNTHETIC-A", "in_force"],
+      ["SYNTHETIC-B", "start_uncertain"],
+    ]);
+  });
+
+  it("a cycle after the window uses the later version only", () => {
+    expect(codes(feb("2026-03-01", "2026-03-31", "2026-04"))).toEqual([["SYNTHETIC-B", "in_force"]]);
+  });
+});
+
+// SYNTHETIC-B ends 2027-01-13 (where Annex-B-1 would begin) and has no approved successor.
+describe("estimate engine: a period crossing the end of the last approved tariff", () => {
+  it("estimates the covered days only, never the old rates for the missing days, and lists what is missing", () => {
+    const o = estimated(estimateBill(data, input({ period: { start: "2026-12-24", end: "2027-01-23" }, billingMonth: "2027-01" })));
+    expect(o.coverage).toEqual({
+      periodDays: 30,
+      coveredDays: 20,
+      covered: [{ from: "2026-12-24", to: "2027-01-13" }],
+      missing: [{ from: "2027-01-13", to: "2027-01-23", days: 10, approxUnits: "50" }],
+    });
+    const e = o.estimates[0];
+    expect(o.estimates).toHaveLength(1);
+    // Slab from all 150 units (101-200, rate 6.00); each line is 20/30 of the full-period amount.
+    expect(e.lines.map((l) => [l.kind, l.quantity, l.rate, l.amountPaisa, l.share])).toEqual([
+      ["energy", "150", "6.00", 60_000, { days: 20, ofDays: 30 }],
+      ["fixed", "2", "80.00", 10_667, { days: 20, ofDays: 30 }],
+      ["adjustment", "150", "0.5000", 5_000, { days: 20, ofDays: 30 }],
+    ]);
+    expect(e.chargesBeforeTaxesPaisa).toBe(75_667);
+    expect(e.derivedRules).toContain("partial_coverage");
+    expect(o.notIncluded[0]).toMatchObject({ code: "UNCOVERED_2027-01-13", label: "Usage from 2027-01-13 to 2027-01-22 (10 days, about 50 units)" });
+    expect(o.notIncluded[0].reason).toMatch(/no approved tariff covers these dates/);
+  });
+
+  it("also handles a gap at the start (before the first approved tariff)", () => {
+    const o = estimated(estimateBill(data, input({ period: { start: "2025-12-15", end: "2026-01-14" }, billingMonth: "2026-01" })));
+    expect(o.coverage).toMatchObject({ coveredDays: 13, missing: [{ from: "2025-12-15", to: "2026-01-01", days: 17 }] });
+  });
+
+  it("gives no estimate when no day of the period is covered", () => {
+    expect(estimateBill(data, input({ period: { start: "2027-02-01", end: "2027-03-01" }, billingMonth: "2027-03" }))).toMatchObject({
+      status: "unavailable",
+      reason: "no_approved_tariff",
+      message: expect.stringMatching(/from 2027-02-01 to 2027-02-28/),
+    });
+  });
+});
+
+describe("estimate engine: protected status above 200 units", () => {
+  it("estimates at unprotected rates, labelled a derived rule, and explains why", () => {
+    const e = only(estimateBill(data, input(units("250"), { residentialStatus: "protected" })));
+    expect(e.rateClass).toBe("unprotected");
+    expect(e.lines.map((l) => [l.kind, l.quantity, l.rate])).toEqual([
+      ["energy", "250", "7.00"],
+      ["fixed", "2", "90.00"],
+      ["adjustment", "250", "0.5000"],
+    ]);
+    expect(e.derivedRules).toContain("protected_above_limit");
+    expect(e.notes.join(" ")).toMatch(/protected consumers as using up to 200 units a month, so this estimate uses unprotected rates/);
+  });
+
+  it("keeps protected rates at exactly 200 units", () => {
+    const e = only(estimateBill(data, input(units("200"), { residentialStatus: "protected" })));
+    expect(e.rateClass).toBe("protected");
+    expect(e.derivedRules).not.toContain("protected_above_limit");
+  });
+});
+
+describe("estimate engine: long periods, billing-month days versus the manual's 30 days", () => {
+  it("notes the 30-day result when the total differs", () => {
+    // 309 units over 33 days, billed in December (31 days): 290 units; with 30 days: 281 units, same slab.
+    const e = only(estimateBill(data, input({ ...units("309"), period: { start: "2026-11-01", end: "2026-12-04" } })));
+    const note = e.notes.find((n) => /Consumer Service Manual/.test(n));
+    expect(note).toMatch(/31 days of the billing month \(used here\)/);
+    expect(note).toMatch(/bills 281 units and gives Rs 2,287\.50 before taxes instead of Rs 2,355\.00/);
+    expect(note).not.toMatch(/different slab/);
+  });
+
+  it("says so when the 30-day method lands in a different slab", () => {
+    // 320 x 31/33 = 301 units (301-400); 320 x 30/33 = 291 units (201-300).
+    const e = only(estimateBill(data, input({ ...units("320"), period: { start: "2026-11-01", end: "2026-12-04" } })));
+    expect(e.notes.join(" ")).toMatch(/bills 291 units, in a different slab,/);
+  });
+
+  it("adds no note when the period is not long", () => {
+    const e = only(estimateBill(data, input()));
+    expect(e.notes.some((n) => /Consumer Service Manual/.test(n))).toBe(false);
   });
 });
 

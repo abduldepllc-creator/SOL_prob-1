@@ -37,8 +37,9 @@ test("dashboard shows usage calculated from readings, labelled as estimated", as
   await expect(page.getByText(/Weekly usage/).first()).toBeVisible();
   await expect(page.getByText("Estimated", { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("img", { name: /Estimated weekly electricity usage/ }).first()).toBeVisible();
-  // Money estimates are not calculated in this phase and say so.
-  await expect(page.getByText("Future feature").first()).toBeVisible();
+  // The bill estimate card links to the estimate screen; budgets stay off and say so.
+  await expect(page.getByTestId("dashboard-estimate-link")).toBeVisible();
+  await expect(page.getByText(/Budgets stay off until every charge is confirmed/)).toBeVisible();
 });
 
 test("future destinations show a coming-soon state", async ({ page }) => {

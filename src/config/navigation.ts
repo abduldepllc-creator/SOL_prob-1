@@ -3,6 +3,7 @@ import {
   BellRing,
   Calculator,
   Gauge,
+  Landmark,
   LayoutDashboard,
   PlugZap,
   ReceiptText,
@@ -54,6 +55,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { href: "/investigator", label: "Bill investigator", icon: SearchCheck, available: false, description: "Understand what changed between your bills." },
       { href: "/alerts", label: "Alerts", icon: BellRing, available: false, description: "Reading reminders, budget warnings and due-date reminders." },
+      { href: "/tariffs", label: "Tariffs", icon: Landmark, available: true, description: "Approved residential rates used for estimates, with their official sources." },
     ],
   },
 ];

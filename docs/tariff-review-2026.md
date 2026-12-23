@@ -2,7 +2,9 @@
 
 **Status: DRAFT. Nothing in this document is verified until the owner approves it.**
 **Step 2 review (2026-12-24): approved to continue; real rates NOT approved.** The owner's decisions are in §0,
-the extra research pass (Part A) in §0b. No rate from this document is loaded anywhere: the database tables
+the extra research pass (Part A) in §0b.
+**Round 3 (2026-12-24): OWNER RATE CHECK NOT DONE.** Step 3 (loading real rates) was skipped. The Step 1 answers are in
+§0c, the proposal for the missing charges in §11. No rate from this document is loaded anywhere: the database tables
 exist but are empty, and local development uses obviously synthetic rates.
 Every row carries an empty "Checked by owner" column. Rates read from scanned pages count as draft OCR output, even where the scan is clear.
 
@@ -70,6 +72,145 @@ Findings:
 
 ---
 
+## 0c. Round 3: Step 1 answers (2026-12-24)
+
+No rate was loaded. Everything below is documentation, the data model and the engine; the app still runs on synthetic rates.
+
+### 1. Annex-B-1
+
+**What it is.** The residential (A-1) schedule of the uniform tariff **without the prior year adjustment (PYA)**. Its heading
+reads *"Schedule of electricity tariffs: national average uniform determined tariff without PYA along with GoP applicable
+tariff"*; Annex-A-1's reads *"… with PYA …"*. Pages: V1 copy S46 p16 (A-1) and p19 (B-1); V2 copy S279 p15 (A-1) and
+p18–19 (B-1).
+
+**When and for whom.** D0112 para 26 (S46 p13; S52 p13), decision of 12-01-2026:
+
+> *"the Authority has determined uniform tariff … attached herewith as Annex-A & A-1. The Uniform Tariff so determined by
+> the Authority includes impact of PYA of Rs.71.572 billion, to be passed on in a period of twelve months from the date of
+> notification of the instant decision, Therefore, after a period of one year from the date of notification of the instant
+> decision, the uniform tariff after excluding the impact of PYA is attached herewith as Annex-B & B-1, which would become
+> applicable, For K-Electric, the applicable uniform tariff is attached as Annex-C."*
+
+- "The instant decision" is D0112, notified by S.R.O. 41–52(I)/2026 on **13-01-2026**. So B-1 applies from **about
+  13-01-2027**. Whether that is 13 or 14 January, and whether DISCOs apply it by reading day or by billing month, is not stated.
+- It covers residential consumers of the **11 XWDISCOs** (A-1 is their uniform schedule). K-Electric gets Annex-C, and no
+  "without PYA" schedule for K-Electric was found.
+- S.R.O. 279 does not restate the timing. Its decision (S279 p12–13) says *"Annex-II & III of all XWDISCOs, issued vide
+  decision dated 07.01.2026, and Annex-A, A-I, B, B-I and C issued vide decision dated 12.01.2026 have been revised"* and
+  *"The revised Annex-II & III of all XWDISCOs, and Annex-A, A-1, B, B-1 and C are attached herewith."* So the B-1 that would
+  apply is **S279's revised B-1** (p18–19), with D0112's timing.
+
+**How its rates differ from V2 (S279 p15 against p18).**
+- The **GoP applicable** column (what consumers pay) **looks the same** in every residential row: 3.95, 7.74, 10.54, 13.01,
+  22.44, 28.91, 33.10, 36.46, 38.95, 40.22, 41.85, 47.20; ToU 46.85 / 34.53; prepaid 42.13.
+- The **fixed charges** look the same too: 200, 300, 275, 300, 350, 400, 500, 675, 675, 675; ToU 675.
+- The **minimum charges** (Rs 75 / Rs 150) look the same.
+- Only NEPRA's **"determined"** column changes, for example lifeline up to 50 units: 36.13 (A-1) and 35.42 (B-1). That column
+  is not billed.
+- One note differs. A-1's *"For the month of February 2026, for TOU domestic consumers, where MDI is not available, fixed
+  charges shall be applicable based on 50% of the sanctioned load"* is not in B-1.
+- The scan is blurred, so this is a visual comparison only (**hard to read**). OCR could not read these pages.
+
+**Decision recorded (no rate loaded).**
+- V2 gets an end date: `effective_to` = **13-01-2027**, derived.
+- B-1 becomes its own version, **V3** (§2, §3e). It cites a different source annex and must be approved row by row.
+- V3 is stored from 13-01-2027 with an **uncertain start until 01-02-2027**, so any period touching that window is shown under
+  both V2 and V3 (see item 2). If the GoP rates really are identical, the two estimates agree.
+- **CY2027 rebasing:** no notification was found as of 24-12-2026. If it comes, it may replace both V2 and V3.
+
+### 2. February 2026: storing V1 and V2 without overlap, while showing both
+
+Approved versions of one provider and category still **never overlap** (`tariff_versions_no_overlapping_approved`).
+
+- Migration 0016 adds `tariff_versions.effective_from_uncertain_until`. A version with no stated start date is stored from the
+  earliest day it can have started, and this column closes the window in which its true start lies.
+- **V1** is stored [01-01-2026, 01-02-2026).
+- **V2** is stored [01-02-2026, 13-01-2027), `effective_from_basis = derived`, uncertain until 01-03-2026.
+- The engine estimates under the versions in force on the period's days. When the period's days **or its billing month**
+  touch an uncertain window, it adds the version that ended where the window starts.
+- Each version gets its own estimate, labelled "In force in this period" or "Shown because the start date is uncertain". A
+  note explains the window. Estimates are **never blended**.
+- Reading days are [start reading date, end reading date): the end reading is taken on the end date.
+
+Tests (synthetic data with the same dates, `tests/unit/domain/tariff-estimate.test.ts`):
+
+| Cycle | Billing month | Shown under |
+|---|---|---|
+| entirely inside February (02-02 → 02-28) | 2026-03 | A (start uncertain) and B (in force) |
+| starts in January (01-15 → 02-14) | 2026-02 | A and B (both in force) |
+| ends in March (02-20 → 03-20) | 2026-03 | A (start uncertain) and B (in force) |
+| January, billed in February (01-01 → 01-31) | 2026-02 | A (in force) and B (start uncertain) |
+| January, billed in January (01-01 → 02-01) | 2026-01 | A only |
+| after the window (03-01 → 03-31) | 2026-04 | B only |
+
+The E2E test runs the January–February case on desktop and mobile.
+
+### 3. A cycle that crosses a tariff's end date with no approved successor
+
+Old rates are **never** used for days past a version's end.
+
+- The engine works out which days approved versions cover. If **no day** is covered, there is no estimate (`no_approved_tariff`).
+- Otherwise the estimate is the **covered days' share** (derived rule `partial_coverage`):
+  - the slab comes from the whole period's units;
+  - each line (energy, fixed charge, adjustment, minimum top-up) is multiplied by covered days ÷ period days;
+  - sales tax is calculated on that reduced figure.
+- The screen labels the main figure "for DATE – DATE only".
+- The missing dates are listed under **Not included**, with an approximate share of the units, for example *"Usage from
+  2027-01-13 to 2027-01-22 (10 days, about 50 units)"*.
+- Gaps at the start are handled the same way (a period starting before 01-01-2026).
+
+### 4. "All ten" notices
+
+S.R.O. 41–51 are **eleven** XWDISCO notices. In Step 2, S.R.O. 46 (LESCO) was the reference, read directly. The other **ten**
+(41–45, 47–51) were compared **against it**, so no notice was skipped. S.R.O. 46 itself had not been part of a side-by-side
+comparison.
+
+It now has been. The Annex-A-1 residential block (PDF p16) of all 11 notices was cropped at the same position and compared
+side by side. In every one, as far as the scans can be read, these are identical:
+- the fixed charges (200 / 400 / 600 / 800 / 1,000 per month from 301 units; ToU 1,000);
+- the determined column (36.13 …);
+- the GoP applicable column (3.95, 7.74, 10.54, 13.01, 22.44, 28.91, 33.10, 37.99, 40.20, 41.62, 42.76, 47.69; ToU 46.85 / 40.53;
+  prepaid 48.12);
+- the Rs 75 / 150 minimum charge.
+
+### 5. Peak hours
+
+- **S.R.O. 52 (K-Electric, 22 pages)** was OCR'd in full. It prints peak and off-peak **rates** but **no peak hours**; it has no
+  Annex-V terms. K-Electric's hours therefore remain from **K-Electric's published tariff-structure page** (an allowed source:
+  a KE-published schedule): April–October 6:30–10:30 PM, November–March 6:00–10:00 PM.
+- The XWDISCO hours are the Annex-V hours of all 11 notices (§0b).
+- Hours are stored per version in `tariff_peak_periods` (migration 0016). Each row has its own source, because KE's hours do
+  not come from the notification.
+- They are shown on the Tariffs page as **sourced information only**: *"Shown as printed in the source, for information only."*
+  There is no advice about shifting usage.
+- None are loaded yet; they go in with the rates.
+
+### 6. TESCO and the Finance Act 2026 (checked once)
+
+- The tribal-areas exemption is **Sixth Schedule, Table-1, serial 154** of the Sales Tax Act: *"Supplies of electricity, as made
+  from the day of assent to the Constitution (Twenty-fifth Amendment) Act, 2018, till [30th June, 2026], to all residential and
+  commercial consumers in tribal areas …"*. The date was set by the Finance Act 2025.
+- The **Finance Act 2026** (Gazette of Pakistan, Extra., 26-06-2026, p551–553;
+  [PDF](https://download1.fbr.gov.pk/Docs/20266291261044366FinanceAct2026.pdf)) amends Sixth Schedule Table-1 serials **27A, 32,
+  157** ("2026" → "2027", an electric-vehicle entry), **181, 181A and 182–185**, and Table-3. It does **not** amend serial 154.
+- FBR's consolidated Sales Tax Act, *"As amended up to 30th June, 2026"* with the Finance Act 2026 changes in red, still reads
+  "till 30th June, 2026".
+- **Finding:** the Finance Act 2026 does not extend the exemption. Whether another instrument did (an S.R.O. under s.13, or a
+  later ordinance) was not checked.
+- **Unchanged, as decided:** no sales tax line for TESCO. Owner to decide (§10).
+
+### 7. Decisions applied in the engine
+
+| Decision | How it works now |
+|---|---|
+| Long billing periods | Units are still pro-rated to the **days of the billing month** (derived rule). When the Consumer Service Manual's 30-day method gives a different total or slab, a note shows both figures, e.g. *"… use 30 days instead: that bills 281 units and gives Rs 2,287.50 before taxes instead of Rs 2,355.00. Your bill may differ."* (synthetic figures). |
+| Protected above 200 units | No refusal. The estimate uses **unprotected** rates, derived rule `protected_above_limit`, with the explanation: protected is defined as up to 200 units a month, so this period is priced as unprotected, and the bill may differ. |
+| Peak hours | Display only (item 5). |
+| DSS, electricity duty, PTV fee, further tax | Still "not included, unconfirmed". Rupee budgets stay off. |
+| TESCO | Still no sales tax line (item 6). |
+
+---
+
 ## 1. Sources
 
 | Key | Document | Number and date | Link |
@@ -106,13 +247,15 @@ They are **two separate tariff versions**. They are not merged.
 | Version | Notified by | NEPRA decision | Effective from | Effective to | What it says |
 |---|---|---|---|---|---|
 | **V1: CY2026 uniform tariff** | S.R.O. 41(I)–52(I)/2026, 13-01-2026. One per company: 11 XWDISCOs + K-Electric. All twelve were opened (§0b): 41 FESCO, 42 GEPCO, 43 HAZECO, 44 HESCO, 45 IESCO, 46 LESCO, 47 MEPCO, 48 PESCO, 49 QESCO, 50 SEPCO, 51 TESCO, 52 K-Electric. | 12-01-2026 | **01-01-2026**. S46 p1 para 4 and S52 p1 para 4: *"This notification shall come into force on and from the 1st day of January, 2026."* | Replaced by V2 (see the next row). | Residential fixed charges are **Rs per consumer per month**, only above 300 units and for ToU. |
-| **V2: rationalization** | S.R.O. 279(I)/2026, 12-02-2026, "in modification of" S.R.O. 41–52(I)/2026 "to the extent of Annex-A-1, Annex-B-1, Annex-A, Annex-B, Annex II & III … and Annex-C" (S279 p1) | 11-02-2026 | **Unclear.** S279 p1: *"the Federal Government is pleased to notify immediately"*. No other date is given. Annex-A-1 (S279 p15) has a note *"For the month of February 2026, for TOU domestic consumers, where MDI is not available…"*, which suggests the February 2026 billing month was billed under V2. | Open. Still in force on 2026-12-24 as far as these documents show. | Residential fixed charges become **Rs per kW per month** for every class except lifeline. Variable rates above 300 units and ToU off-peak are reduced. |
+| **V2: rationalization** | S.R.O. 279(I)/2026, 12-02-2026, "in modification of" S.R.O. 41–52(I)/2026 "to the extent of Annex-A-1, Annex-B-1, Annex-A, Annex-B, Annex II & III … and Annex-C" (S279 p1) | 11-02-2026 | **Unclear.** S279 p1: *"the Federal Government is pleased to notify immediately"*. No other date is given. Annex-A-1 (S279 p15) has a note *"For the month of February 2026, for TOU domestic consumers, where MDI is not available…"*, which suggests the February 2026 billing month was billed under V2. **Stored** from 01-02-2026, start uncertain until 01-03-2026 (§0c item 2). | **13-01-2027, derived** (XWDISCOs): Annex-B-1 then applies (§0c item 1). K-Electric: open. | Residential fixed charges become **Rs per kW per month** for every class except lifeline. Variable rates above 300 units and ToU off-peak are reduced. |
+| **V3: Annex-B-1, PYA removed** (XWDISCOs only) | S.R.O. 279(I)/2026 Annex-B-1 (p18–19), as revised by the 11-02-2026 decision; timing from D0112 para 26 | 12-01-2026 (timing); 11-02-2026 (rates) | **About 13-01-2027, derived**: "after a period of one year from the date of notification" (13-01-2026). Stored from 13-01-2027, start uncertain until 01-02-2027. | Open, unless CY2027 rebasing replaces it. | GoP applicable residential rates, fixed and minimum charges **look identical** to V2 (§3e). Only the NEPRA determined column and the February-2026 note differ. |
 
 Other dates that may change rates (warnings only, no rates entered):
 
 - **D0112 para 26** (S52 p13): the uniform tariff *"includes impact of PYA … to be passed on in a period of twelve months from the date of notification … after a period of one year … the uniform tariff after excluding the impact of PYA is attached herewith as Annex-B & B-1, which would become applicable."*
   - That is about **13-01-2027**.
-  - In the V1 copy, the GoP applicable residential rates in B-1 look the same as in A-1. Only the NEPRA "determined" column changes. Owner to confirm whether B-1 needs its own version.
+  - In the V1 copy, the GoP applicable residential rates in B-1 look the same as in A-1. Only the NEPRA "determined" column changes.
+  - Round 3: the V2 copy was compared too. B-1 is recorded as its own version, **V3** (§0c item 1, §3e).
 - **CY2027 rebasing:** no official notification yet. The app must warn when a cycle runs past 31-12-2026.
 
 ---
@@ -180,7 +323,7 @@ Other dates that may change rates (warnings only, no rates entered):
 
 - Source: Annex-A-1, S279 p15, [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/02%20Feb/S.R.O.%20279%281%292026%20dated%2012-02-2026.pdf).
 - The scan is blurred, so every row is "hard to read". Each value matches the clear K-Electric Annex-C (3d), the Motion table (S279 p6) and the Before/After table (S279 p9).
-- Effective **V2 start (unclear)**, to open.
+- Effective **V2 start (unclear; stored from 01-02-2026, uncertain until 01-03-2026)**, to **13-01-2027 (derived; Annex-B-1, §3e)**.
 
 | Class | Slab or charge | Variable (Rs/kWh) | Fixed | Fixed unit | Confidence | Checked by owner |
 |---|---|---|---|---|---|---|
@@ -231,6 +374,30 @@ Other dates that may change rates (warnings only, no rates entered):
 **DESCO**: not in either annex. Left out, as agreed.
 
 ---
+
+### 3e. V3, Annex-B-1 (PYA removed), all 11 XWDISCOs — from about 13-01-2027
+
+- Source: Annex-B-1, S279 p18 (residential block), [PDF](https://nepra.org.pk/tariff/Tariff/Notifications/2026/02%20Feb/S.R.O.%20279%281%292026%20dated%2012-02-2026.pdf); timing D0112 para 26 (S46 p13).
+- Read visually and compared with S279 p15 (V2 Annex-A-1). The scan is blurred, so every row is **hard to read**.
+- Effective **about 13-01-2027 (derived)**, start uncertain until 01-02-2027; to open.
+
+| Class | Slab or charge | Variable (Rs/kWh), GoP applicable | Fixed | Fixed unit | Same as V2 (§3c)? | Confidence | Checked by owner |
+|---|---|---|---|---|---|---|---|
+| Lifeline | up to 50 units | 3.95 | — | — | yes | hard to read | |
+| Lifeline | 51–100 units | 7.74 | — | — | yes | hard to read | |
+| Protected | 1–100 units | 10.54 | 200 | Rs/kW/month (sanctioned load) | yes | hard to read | |
+| Protected | 101–200 units | 13.01 | 300 | Rs/kW/month | yes | hard to read | |
+| Unprotected | 1–100 units | 22.44 | 275 | Rs/kW/month | yes | hard to read | |
+| Unprotected | 101–200 units | 28.91 | 300 | Rs/kW/month | yes | hard to read | |
+| Unprotected | 201–300 units | 33.10 | 350 | Rs/kW/month | yes | hard to read | |
+| Unprotected | 301–400 units | 36.46 | 400 | Rs/kW/month | yes | hard to read | |
+| Unprotected | 401–500 units | 38.95 | 500 | Rs/kW/month | yes | hard to read | |
+| Unprotected | 501–600 units | 40.22 | 675 | Rs/kW/month | yes | hard to read | |
+| Unprotected | 601–700 units | 41.85 | 675 | Rs/kW/month | yes | hard to read | |
+| Unprotected | above 700 units | 47.20 | 675 | Rs/kW/month | yes | hard to read | |
+| ToU (≥5 kW) | peak | 46.85 | 675 | Rs/kW/month, on max(50% of sanctioned load, MDI) | yes | hard to read | |
+| ToU (≥5 kW) | off-peak | 34.53 | (one fixed charge for the connection) | — | yes | hard to read | |
+| Minimum charge | single / three phase | — | 75 / 150 | Rs/month, only where no fixed charge applies | yes | hard to read | |
 
 ## 4. Rules (exact source wording)
 
@@ -396,16 +563,65 @@ Migrations `20261224000100`–`000300` (see [database.md](database.md)):
    time; user-confirmed), `residential_status_hint` (from retired sub-categories, never used),
    `is_prepaid`, `has_net_metering`. Time of use stays on the meter (`metering_mode`).
 7. **Bill**: new `mdi_kw`.
+8. **Round 3, migration `20261224000400`** (0016): `tariff_versions.effective_from_uncertain_until` (§0c item 2);
+   `tariff_peak_periods` (display-only peak hours per version, each with its own source; approved-only RLS; frozen with
+   the version); `tariff_sources_not_synthetic` (a source on the reserved `.invalid` domain or titled "synthetic"
+   cannot be stored, so the app's synthetic test data can never be loaded into a real database).
 
 Not built (by instruction): ATL flag, forecast, budget.
 
 ## 10. Questions for the owner (open)
 
 1. **Approve the rates** in §3, row by row ("Checked by owner"), and the adjustments in §5. Nothing is loaded until then.
-2. **Long periods:** pro-rate to the days of the billing month (Annex-V wording, current choice) or to 30 days (CSM examples)?
-3. **Peak hours** (§0b): confirm, so ToU advice can be considered later.
+2. ~~Long periods~~: decided (round 3). Billing-month days, with a note when the 30-day method differs.
+3. ~~Peak hours~~: decided (round 3). Display only, as sourced. S.R.O. 52 has no hours; KE's come from KE's page (§0c item 5).
 4. **Electricity duty, PTV fee, DSS, further tax**: the official sources found are undated or contradictory (§0b). Rupee budgets stay off until each is confirmed as charged or not.
-5. **TESCO sales tax**: the Sixth Schedule exemption ran "till 30th June, 2026"; the Finance Act 2026 was not read.
-6. **Annex-B-1 (about 13-01-2027)** and CY2027 rebasing: still open (§2).
+5. **TESCO sales tax**: the Finance Act 2026 does **not** extend serial 154 (§0c item 6). Other instruments were not checked. Keep "no sales tax line", or add one from 01-07-2026?
+6. **V3 (Annex-B-1)**: approve its rows (§3e) and its start (13-01-2027, uncertain until 01-02-2027) separately from V2. CY2027 rebasing: no notification yet.
+7. **Missing charges from the user's own bills** (§11): approve the approach, or not, before anything is built.
 
 Answered in the Step 2 review: V2 start date, the two inferences, GST display, ToU estimates, earlier adjustments, seed versus migration (providers are now delivered by migration 0014; tariffs will be too).
+
+## 11. Proposal (not built): estimating the missing charges from the user's own saved bills
+
+**Problem.** Rupee budgets are off because electricity duty, PTV fee, DSS and further tax are unconfirmed, and income tax
+depends on the full bill. The user's saved bills already show what was actually charged.
+
+**Proposal.**
+1. **Which bills count.** Only the connection's own saved bills that:
+   - fall in the same tax year (since the last 1 July) and under the same tariff version as the estimate;
+   - have itemised charges that add up to the amount payable (no reconciliation warning);
+   - have no OCR value left unreviewed;
+   - are not net-metered, prepaid or a detection or correction bill.
+
+   At least **3** such bills are needed.
+2. **What is measured, per bill.**
+   - Base = `energy` + `fixed_charges` + `fpa` + `quarterly_adjustment` line items (what the engine estimates).
+   - Proportional part = the `taxes` line items. Share = taxes ÷ base.
+   - Flat part = the `other` line items (e.g. a PTV or meter fee), as rupees per bill.
+   - **Excluded:** `arrears`, `credit`, late payment surcharge and instalments, wherever they appear. They depend on the
+     account, not on usage.
+3. **What is shown.**
+   - A separate, labelled range under the estimate, never added to "Estimated charges before taxes": *"Taxes and other charges,
+     based on your own bills (not a tariff calculation): about Rs X–Y."*
+   - X–Y is the lowest to highest share × the estimate, plus the lowest to highest flat part, with the bill months used listed.
+   - It **replaces** the sales tax line for that view, so sales tax is not counted twice: the bills' `taxes` lines already
+     include it.
+4. **A budget** could then use "estimate + this range", labelled as based on past bills, only after the owner approves the
+   approach.
+
+**When it would mislead (and must not be shown).**
+- **Rules changed since those bills.** Tax changes come each 1 July (Finance Act), and duties and fees have been added or
+  removed (electricity duty and PTV fee in July 2025, per news reports), as have exemptions (TESCO). Hence the
+  same-tax-year rule, and a reset whenever an approved tax rule changes.
+- **Usage crosses a threshold.** Income tax s.235 starts at a bill amount, so a bill near Rs 25,000 does not scale like a
+  smaller one. Further tax depends on ATL status. A move between protected and unprotected changes the base itself.
+  Don't show it when the estimate is outside the range of the bills used.
+- **Mis-sorted line items.** If the user typed DSS as `energy` or arrears as `other`, the shares are wrong. Show which
+  bills and lines were used, so the user can check.
+- **Too few or too scattered bills.** Don't show it with fewer than 3 bills, or when the shares differ by more than 5
+  percentage points.
+- **Negative adjustments.** These change the tax base, so a month with a large credit adjustment gives an odd share.
+  Exclude bills where `fpa` or `quarterly_adjustment` is negative.
+- **A partial-coverage estimate.** The share would apply to a figure covering only some days. Show the range only when
+  approved tariffs cover the whole period.

@@ -15,7 +15,9 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { formatDate, formatInteger } from "@/lib/utils/format";
 import { toChartBuckets, unitsText } from "@/lib/utils/usage-format";
 import { requireUser } from "@/modules/auth/server";
+import { SyntheticBadge } from "@/modules/estimates/synthetic-banner";
 import { getServices } from "@/services";
+import type { CycleView } from "@/services/estimate-service";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -31,6 +33,48 @@ function EstimatedBadge() {
     <Badge variant="info" title="Usage between two readings is spread evenly over the days in between.">
       Estimated
     </Badge>
+  );
+}
+
+const CYCLE_STATUS: Record<CycleView["state"], string> = {
+  no_meter: "No active meter on this connection.",
+  needs_start: "Add your last bill (or a start reading) to start the cycle.",
+  meter_changed: "The meter was replaced this cycle: no estimate.",
+  needs_reading: "Record a reading to see usage so far.",
+  reading_conflict: "Your latest reading and your bill do not agree.",
+  needs_next_date: "Confirm the next reading date to see estimated charges before taxes.",
+  estimate: "Estimated charges before taxes are ready.",
+};
+
+function EstimateCard({ cycle }: { cycle: CycleView | null }) {
+  const usage = cycle && "usage" in cycle ? cycle.usage : null;
+  return (
+    <StatCard
+      icon={WalletCards}
+      label="Bill estimate · current cycle"
+      badge={cycle?.synthetic ? <SyntheticBadge /> : undefined}
+      value={
+        usage ? (
+          <>
+            {unitsText(usage.totalUnits, 0).replace(" kWh", "")} <span className="text-base font-semibold text-muted-foreground">units so far</span>
+          </>
+        ) : (
+          <span className="text-xl text-muted-foreground">{cycle ? "Not ready" : "No connection yet"}</span>
+        )
+      }
+      detail={
+        cycle
+          ? `${usage && "start" in cycle ? `Since ${formatDate(cycle.start.date)} on "${cycle.connection.nickname}". ` : ""}${CYCLE_STATUS[cycle.state]} Budgets stay off until every charge is confirmed.`
+          : "Add a connection to estimate your current bill."
+      }
+      footer={
+        cycle ? (
+          <Link href={`/connections/${cycle.connection.id}/estimate`} className="text-[0.8125rem] font-medium text-primary hover:underline" data-testid="dashboard-estimate-link">
+            Open bill estimate →
+          </Link>
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -50,6 +94,9 @@ async function DashboardContent() {
       : []),
   ]);
   const trend = primary?.trend ?? null;
+  const estimateConnectionId = primary?.connectionId ?? null;
+  const cycleResult = estimateConnectionId ? await getServices().estimates.currentCycle(user.id, estimateConnectionId) : null;
+  const cycle = cycleResult?.ok ? cycleResult.value : null;
 
   return (
     <div className="space-y-6">
@@ -124,13 +171,7 @@ async function DashboardContent() {
               : "Needs readings covering most of the last two months."
           }
         />
-        <StatCard
-          icon={WalletCards}
-          label="Bill estimate & budget"
-          value={<span className="text-xl text-muted-foreground">Not available yet</span>}
-          detail="Bill estimates and a monthly budget need tariff data and arrive in a future phase."
-          footer={<Badge variant="muted">Future feature</Badge>}
-        />
+        <EstimateCard cycle={cycle} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
