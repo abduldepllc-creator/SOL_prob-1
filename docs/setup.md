@@ -124,6 +124,9 @@ Studio runs at http://localhost:54323.
 
 ### Option B: hosted Supabase project
 
+> For the real development project, follow [new-machine-setup.md](new-machine-setup.md) parts 6 to 9 instead. They
+> include the checks and what to do if a migration fails. The steps below are the short version.
+
 1. Create an account at https://supabase.com and create a new project. Save the database password.
 2. Link the repository to the project and push the migrations:
    ```bash
@@ -131,16 +134,13 @@ Studio runs at http://localhost:54323.
    supabase link --project-ref <your-project-ref>
    supabase db push                 # applies supabase/migrations/* in order
    ```
-3. Load the reference seed (providers, tariff categories):
-   ```bash
-   supabase db push --include-seed
-   ```
-   Alternatively, paste `supabase/seed.sql` into the SQL editor. It is idempotent.
-4. In **Project Settings → API**, copy the project URL and the anon key into `.env.local`:
+3. Do **not** load the seed: the reference data (providers, tariff categories) comes from migration 0014.
+   `supabase/seed.sql` is for the local Docker stack (`supabase db reset`).
+4. In **Project Settings → API**, copy the project URL, the publishable key and the secret key into `.env.local`:
    ```
    NEXT_PUBLIC_SUPABASE_URL=https://<ref>.supabase.co
-   NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon key>
-   SUPABASE_SERVICE_ROLE_KEY=<service role key>   # server-only, never NEXT_PUBLIC_
+   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key, sb_publishable_...>
+   SUPABASE_SECRET_KEY=<secret key, sb_secret_...>   # server-only, never NEXT_PUBLIC_
    ```
    Keep `DATA_ADAPTER=mock` until the Phase 5 adapter exists. Setting `supabase` now fails
    with a clear message.
@@ -165,8 +165,9 @@ See `.env.example` for the full list and descriptions. Only placeholders are com
 | `REFERENCE_NUMBER_ENCRYPTION_ACTIVE_KEY_ID` | server | key id for new values (optional with one key) |
 | `REFERENCE_NUMBER_HASH_KEYS` | server | keyring `kid:base64,...`; 32-byte keys (HMAC fingerprint) |
 | `REFERENCE_NUMBER_HASH_ACTIVE_KEY_ID` | server | key id for new fingerprints (optional with one key) |
-| `NEXT_PUBLIC_SUPABASE_URL` / `_ANON_KEY` | Phase 5 | public by design |
-| `SUPABASE_SERVICE_ROLE_KEY` | Phase 5, server-only | never exposed to the browser |
+| `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Phase 5 | public by design |
+| `SUPABASE_SECRET_KEY` | Phase 5, server-only | never exposed to the browser |
+| `SUPABASE_DEV_PROJECT_REF`, `SUPABASE_DEV_DB_URL` | `npm run db:check-remote` only | development project; the URL contains the database password |
 
 All settings are validated when the server starts (`src/instrumentation.ts`). In production, an
 invalid configuration stops the process before it serves any request. See
