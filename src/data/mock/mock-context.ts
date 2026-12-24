@@ -57,5 +57,7 @@ export function cascadeConnection(s: MockDatabaseState, connectionId: string) {
   s.bills = s.bills.filter((b) => b.connectionId !== connectionId);
   s.ocrExtractions = s.ocrExtractions.filter((o) => !billIds.has(o.billId));
   s.documents = s.documents.filter((d) => d.connectionId !== connectionId);
+  s.unitBudgets = s.unitBudgets.filter((b) => b.connectionId !== connectionId);
+  s.nextReadingDates = s.nextReadingDates.filter((r) => r.connectionId !== connectionId);
   return documents;
 }

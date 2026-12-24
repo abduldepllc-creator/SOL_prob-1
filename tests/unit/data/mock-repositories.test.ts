@@ -247,11 +247,21 @@ describe("repository surface", () => {
 });
 
 describe("reference repositories", () => {
-  it("lists the ten supported providers in order", async () => {
+  it("lists the twelve supported providers in order (TESCO and HAZECO added, no DESCO)", async () => {
     const { repos } = createTestContext();
     const providers = await repos.providers.listActive();
     expect(providers.map((p) => p.code)).toEqual([
-      "LESCO", "K-ELECTRIC", "FESCO", "IESCO", "MEPCO", "GEPCO", "HESCO", "SEPCO", "PESCO", "QESCO",
+      "LESCO", "K-ELECTRIC", "FESCO", "IESCO", "MEPCO", "GEPCO", "HESCO", "SEPCO", "PESCO", "QESCO", "TESCO", "HAZECO",
     ]);
+  });
+
+  it("no longer offers the retired residential sub-categories for new connections, but still resolves them", async () => {
+    const { repos } = createTestContext();
+    const active = (await repos.tariffCategories.listActive()).map((c) => c.code);
+    expect(active).not.toContain("RESIDENTIAL_PROTECTED");
+    expect(active).not.toContain("RESIDENTIAL_NON_PROTECTED");
+    expect(active).not.toContain("RESIDENTIAL_LIFELINE");
+    expect(active).toContain("RESIDENTIAL");
+    expect((await repos.tariffCategories.getById("c1000000-0000-4000-8000-000000000002"))?.isActive).toBe(false);
   });
 });

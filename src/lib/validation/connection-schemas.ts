@@ -10,6 +10,7 @@ import {
   DEFAULT_METER_MULTIPLIER,
   METER_TYPES,
   METERING_MODES,
+  RESIDENTIAL_STATUSES,
 } from "@/domain/connections/types";
 import {
   isPositiveDecimal,
@@ -43,6 +44,12 @@ function optionalPositiveDecimal(spec: typeof SANCTIONED_LOAD_KW_SPEC, message: 
     });
 }
 
+/** "yes" / "no" from the form; missing = no. */
+const yesNo = z
+  .enum(["yes", "no"], "Choose yes or no.")
+  .optional()
+  .transform((v) => v === "yes");
+
 const baseFields = {
   nickname: z
     .string()
@@ -62,6 +69,13 @@ const baseFields = {
     "Enter a positive multiplier, e.g. 1 (up to 4 decimals).",
   ).transform((value) => value ?? parseDecimal(DEFAULT_METER_MULTIPLIER, METER_MULTIPLIER_SPEC)!),
   status: z.enum(CONNECTION_STATUSES, "Select a status.").default("active"),
+  /** As printed on the bill; "" = not confirmed yet. */
+  residentialStatus: z
+    .enum(["", ...RESIDENTIAL_STATUSES], "Select the status shown on your bill.")
+    .optional()
+    .transform((v) => (v ? v : null)),
+  isPrepaid: yesNo,
+  hasNetMetering: yesNo,
 };
 
 export const createConnectionSchema = z.object({

@@ -1,4 +1,5 @@
 import type { ReadingRepository } from "@/data/repositories";
+import { findOverlappingMeter, METER_PERIOD_OVERLAP } from "@/domain/connections/meter-periods";
 import { registersForMeteringMode, type MeterRecord } from "@/domain/connections/types";
 import type { MeterReadingRecord, NewMeterReadingRecord } from "@/domain/readings/types";
 import { DIAL_DIGITS_MAX, DIAL_DIGITS_MIN } from "@/domain/readings/types";
@@ -159,6 +160,8 @@ export function createMockReadingRepository(ctx: MockContext): ReadingRepository
           createdAt: timestamp,
           updatedAt: timestamp,
         };
+        // Mirrors meters_no_overlapping_periods (migration 0013).
+        if (findOverlappingMeter(s.meters, meter)) return err("CONFLICT", METER_PERIOD_OVERLAP);
         s.meters.push(meter);
 
         const opening = insertReading(

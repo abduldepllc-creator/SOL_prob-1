@@ -30,7 +30,8 @@ UPDATE are column-limited; the ciphertext and fingerprint CHECKs are exact.
 | M10 | Fingerprint plus last four characters would allow brute-forcing a reference number (about 10¹⁰ guesses) if the hash key leaked. The hash key must be protected as strictly as the encryption key. |
 | M11 | Demo credentials are shown whenever the mock adapter is active. This is intended for development; production refuses the mock adapter. |
 | M12 | Locally, E2E tests use the public development keys unless `.env.local` exists, because the Playwright web server sets no secrets. CI now generates throwaway keys first. |
-| Meters | Meter installation ranges may overlap when dates are missing (`installed_at` is nullable). Readings are checked against each meter's own dates, but an exclusion constraint across meters is still to do. |
+
+Resolved in Phase 3: **Meters** — meter periods can no longer overlap (`meters_no_overlapping_periods`, migration 0013, mirrored in the mock; null dates are unbounded).
 
 Resolved in Phase 2: once a meter has readings, its metering mode and multiplier are locked (service and SQL); a physical change uses **Replace meter** and a wrong value uses the recorded **Correct meter settings** flow.
 
@@ -41,7 +42,7 @@ Resolved in Phase 2: once a meter has readings, its metering mode and multiplier
 | P2-3 | **No bill layout is verified on a real bill.** Every parser (generic, nine DISCOs, K-Electric) has `testedOnRealSample: false` and was built from synthetic text only; the review screen says so and every value must be checked. Mark a layout as tested only after checking it against a real bill (which must not be committed). |
 | P2-4 | OCR is English only and runs on the user's device; the first run downloads about 3 MB of language data from this app and can be slow on older phones. Photos taken at an angle or in poor light are often not readable; the app then falls back to manual entry and keeps the file. |
 | P2-5 | Readings cannot be deleted one by one (append-only by design). A wrong reading is fixed by a correction; it disappears only with its connection or account. |
-| P2-6 | Field provenance on a **new** bill (`extracted` / `corrected` / `manual`) is worked out in the browser and sent with the values; the server only accepts the three allowed values. On **edit**, the server works provenance out itself. |
+| P2-6 | **Resolved in Phase 3.** The browser sends the values as read; the server decides provenance on create and on edit. Remaining limit: OCR runs in the browser, so the server still trusts the browser's report of *what was read* (it can no longer claim a value it reports differently was "extracted"). |
 | P2-7 | Uploads never attached to a bill or reading are removed after 24 hours, but the sweep runs only when the server starts. A scheduled job is needed for long-running deployments (Phase 5). |
 | P2-8 | If deleting a stored file fails after its record was deleted, the file stays until the next startup sweep, which also removes files no record points to (a warning is logged; nothing is shown to the user). On Supabase this needs a scheduled job (Phase 5). |
 | P2-9 | Rendering a PDF for review shows at most 2 pages and reads text from at most 4. |
@@ -65,3 +66,26 @@ cannot prove the following:
 - That `replace_meter()` and the reading/correction triggers behave the same when called through
   PostgREST with a real user JWT.
 - That cascades from `auth.users` remove every Phase 2 row on a real project (checked in PGlite).
+
+## Phase 3 (tariffs and estimates) — open items
+
+| Id | Item |
+|---|---|
+| P3-1 | ~~No real rate is approved.~~ **Round 5:** V1, V2, QTA Q2/Q3, FFCA, sales tax and the income tax note are approved and loaded (migration 0019; tariff review §0e). Not loaded: see P3-13 to P3-15. |
+| P3-2 | Electricity duty, PTV fee, debt service surcharge and further tax are listed as "not included, unconfirmed". Rupee budgets stay off until each is confirmed as charged or not (see the tariff review). |
+| P3-3 | Long billing periods are pro-rated to the days of the billing month (decided). When the Consumer Service Manual's 30-day method gives a different total or slab, the estimate shows a note with both. |
+| P3-4 | The estimate screen prices the usage **so far**; the forecast page projects the whole cycle (round 4). The forecast is tested only on synthetic households (mean error 14.1%): its accuracy for real homes is unknown. See [forecast.md](forecast.md). |
+| P3-6 | ~~The demo seed's bills did not line up with its readings.~~ **Fixed in round 4:** the demo bills follow the readings (tested), and Home (Demo) is 4 kW, unprotected. |
+| P3-7 | ~~The uncertain-start note showed ISO dates.~~ **Fixed in round 4:** it reads "1 Feb 2026". |
+| P3-8 | The Tariffs page lists tax rules once, from the last provider loaded (tax rules are not provider-specific except for exclusions, which are shown per provider). |
+| P3-9 | In this Windows environment, Vitest 5's default reporter sometimes fails every file at collection ("Cannot read properties of undefined (reading 'config')"). In round 4 it also hit unchanged files with the JSON reporter. `--pool=vmThreads` (with `--reporter=json --outputFile=<file>`) runs every test normally. CI (Linux) is unaffected. |
+| P3-10 | ~~The next reading date is not stored.~~ **Fixed in round 5:** saved per connection for the cycle (`next_reading_dates`, migration 0018), cleared by a new bill, and the dashboard shows the forecast. Round 6: a cycle started from a reading the user typed (no bill) now works too (start saved with the date, migration 0020). If the date is missing, the dashboard asks for it in simple words. |
+| P3-11 | The forecast uses only the user's readings and bills (no weather, holidays or appliance changes). The 365-day shift for "same period last year" ignores leap days. |
+| P3-12 | V3 (Annex-B-1, XWDISCOs from about 13-01-2027) stays draft: both official copies found are blurred (tariff review §0d). XWDISCO cycles past 13-01-2027 show the partial-coverage message (tested). |
+| P3-13 | V1 time-of-use energy rates for the 11 XWDISCOs are not loaded: the Annex-A-1 cells are unreadable in all 13 official copies. A ToU period under V1 at an XWDISCO gets no estimate ("tariff incomplete"). |
+| P3-14 | Minimum monthly charges are not loaded (footnote blurred). Where one would apply (no fixed charge, e.g. lifeline), the estimate lists it as "not included". |
+| P3-15 | FFCA for lifeline, prepaid and EV charging in January–February 2027 is unconfirmed (S.R.O. 2353 names no exempt group; those months' FCA decisions are not issued). Those users see it as "not included". |
+| P3-18 | Karachi municipal charge (MUCT) is listed as "not included" for K-Electric (cantonment areas exempt); not calculated. |
+| P3-16 | Debt service surcharge: researched, not loaded. S.R.O. 408(I)/2023 itself was not found in an official copy (tariff review §0f). |
+| P3-17 | A backdated tariff is added by a manual, reviewed migration (docs/tariff-update.md); nothing checks NEPRA automatically. |
+| P3-5 | Residential status, prepaid and net metering are user-declared. The app does not check them against usage history. |

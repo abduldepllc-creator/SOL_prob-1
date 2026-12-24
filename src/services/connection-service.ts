@@ -9,6 +9,7 @@ import {
   type MeterRegisterKind,
   type MeterType,
   type MeteringMode,
+  type ResidentialStatus,
   type ProtectedReferenceNumber,
 } from "@/domain/connections/types";
 import type { Provider, TariffCategory } from "@/domain/providers/types";
@@ -46,6 +47,12 @@ export interface ConnectionView {
   referenceNumberMasked: string;
   meterType: MeterType;
   sanctionedLoadKw: string | null;
+  residentialStatus: ResidentialStatus | null;
+  residentialStatusConfirmedAt: string | null;
+  /** Unconfirmed hint from a retired sub-category, shown until the user confirms a status. */
+  residentialStatusHint: ResidentialStatus | null;
+  isPrepaid: boolean;
+  hasNetMetering: boolean;
   /** Null only if the active meter was removed without a replacement. */
   meter: MeterView | null;
   status: ConnectionStatus;
@@ -73,6 +80,8 @@ export interface ConnectionServiceDependencies {
   };
   /** Generates connection ids. The id is needed before insert: the ciphertext is bound to it. */
   newId?: () => string;
+  /** Clock for the residential-status confirmation time. */
+  now?: () => string;
 }
 
 const NOT_FOUND = "Connection not found.";
@@ -95,6 +104,7 @@ export function createConnectionService({
   protector,
   documents,
   newId = () => crypto.randomUUID(),
+  now = () => new Date().toISOString(),
 }: ConnectionServiceDependencies) {
   /** Meters that already have readings (their settings are locked). */
   async function lockedMeters(userId: string, connectionId?: string): Promise<Set<string>> {
@@ -131,6 +141,11 @@ export function createConnectionService({
       referenceNumberMasked: maskReferenceNumber(record.referenceNumber.last4),
       meterType: record.meterType,
       sanctionedLoadKw: record.sanctionedLoadKw,
+      residentialStatus: record.residentialStatus,
+      residentialStatusConfirmedAt: record.residentialStatusConfirmedAt,
+      residentialStatusHint: record.residentialStatusHint,
+      isPrepaid: record.isPrepaid,
+      hasNetMetering: record.hasNetMetering,
       meter: toMeterView(activeMeter, locked),
       status: record.status,
       createdAt: record.createdAt,
@@ -143,7 +158,7 @@ export function createConnectionService({
     providerId: string,
     tariffCategoryId: string,
     current?: ConnectionRecord,
-  ): Promise<Result<true>> {
+  ): Promise<Result<TariffCategory>> {
     const [provider, category] = await Promise.all([
       repos.providers.getById(providerId),
       repos.tariffCategories.getById(tariffCategoryId),
@@ -158,7 +173,31 @@ export function createConnectionService({
         tariffCategoryId: ["Select the tariff category shown on your bill."],
       });
     }
-    return ok(true);
+    return ok(category);
+  }
+
+  /**
+   * Residential status, prepaid and net metering. The status is what the user
+   * confirms from their bill (never derived); its confirmation time changes
+   * only when the user sets or changes it. A confirmed status replaces any
+   * hint carried over from a retired sub-category. Non-residential
+   * connections have no residential status.
+   */
+  function tariffFields(
+    data: { residentialStatus: ResidentialStatus | null; isPrepaid: boolean; hasNetMetering: boolean },
+    category: TariffCategory,
+    current?: ConnectionRecord,
+  ) {
+    const status = category.sector === "residential" ? data.residentialStatus : null;
+    const confirmedAt =
+      status === null ? null : current?.residentialStatus === status && current.residentialStatusConfirmedAt !== null ? current.residentialStatusConfirmedAt : now();
+    return {
+      residentialStatus: status,
+      residentialStatusConfirmedAt: confirmedAt,
+      residentialStatusHint: status === null ? (current?.residentialStatusHint ?? null) : null,
+      isPrepaid: data.isPrepaid,
+      hasNetMetering: data.hasNetMetering,
+    };
   }
 
   async function single(userId: string, record: Result<ConnectionRecord>): Promise<Result<ConnectionView>> {
@@ -229,6 +268,7 @@ export function createConnectionService({
           meterType: data.meterType,
           sanctionedLoadKw: data.sanctionedLoadKw,
           status: data.status,
+          ...tariffFields(data, refs.value),
         },
         { meteringMode: data.meteringMode, multiplier: data.meterMultiplier, serialNumber: null, installedAt: null },
       );
@@ -254,6 +294,7 @@ export function createConnectionService({
         meterType: data.meterType,
         sanctionedLoadKw: data.sanctionedLoadKw,
         status: data.status,
+        ...tariffFields(data, refs.value, current.value),
       };
       if (data.referenceNumber) {
         patch.referenceNumber = protector.protect(data.referenceNumber, { userId, connectionId: id });

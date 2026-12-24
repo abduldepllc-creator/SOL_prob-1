@@ -100,23 +100,43 @@ describe("bill service", () => {
     expect(all.some((b) => b.warningCount > 0)).toBe(true);
   });
 
-  it("records provenance: document values become 'corrected' when edited", async () => {
+  it("works out provenance on the server from the values as read (P2-6)", async () => {
     const { bills, documents } = setup();
     const upload = await documents.upload(demo.id, { purpose: "bill", connectionId: HOME, bytes: PDF });
     if (!upload.ok) throw new Error("upload");
     const created = await bills.create(
       demo.id,
-      manualBill({ documentId: upload.value.id, fieldSources: { amountPayable: "extracted", unitsBilled: "extracted", dueDate: "corrected" } }),
+      // A forged claim from the browser is stripped by the schema and ignored.
+      { ...manualBill({ documentId: upload.value.id }), fieldSources: { issueDate: "extracted", dueDate: "extracted" } },
       {
         extraction: { engine: "pdf_text", parserId: "generic", pageCount: 1, durationMs: 120, fieldConfidence: { amountPayable: 0.9 } },
         detectedReference: "DEMO 0000 0000 1001",
+        readValues: {
+          amountPayablePaisa: "16421.50", // same value, different formatting -> extracted
+          unitsBilled: "310",
+          dueDate: "2026-12-19", // changed before saving -> corrected
+          billingMonth: "not a month", // read value is invalid -> corrected
+          lineItems: [{ type: "energy", label: "Energy charges", amountPaisa: "12,400" }], // one item added -> corrected
+          tariffCategoryId: "c1000000-0000-4000-8000-000000000001", // never read from a document -> manual
+        },
       },
     );
     if (!created.ok) throw new Error(JSON.stringify(created.error));
     const view = await bills.get(demo.id, created.value.id);
     if (!view.ok) throw new Error("view");
     expect(view.value.entryMethod).toBe("document");
-    expect(view.value.fieldSources).toMatchObject({ amountPayable: "extracted", unitsBilled: "extracted", dueDate: "corrected", issueDate: "manual" });
+    expect(view.value.fieldSources).toEqual({
+      billingMonth: "corrected",
+      issueDate: "manual",
+      readingDate: "manual",
+      dueDate: "corrected",
+      unitsBilled: "extracted",
+      amountPayable: "extracted",
+      amountAfterDueDate: "manual",
+      tariffCategoryId: "manual",
+      registers: "manual",
+      lineItems: "corrected",
+    });
     expect(view.value.extraction).toMatchObject({ parserId: "generic", parserTestedOnRealSample: false, referenceCheck: "match" });
     expect(JSON.stringify(view.value)).not.toContain("0000 1001");
 
@@ -124,6 +144,26 @@ describe("bill service", () => {
     expect(edited.ok).toBe(true);
     const after = await bills.get(demo.id, created.value.id);
     expect(after.ok && after.value.fieldSources).toMatchObject({ amountPayable: "corrected", unitsBilled: "extracted" });
+  });
+
+  it("ignores read values and provenance for a bill without a document", async () => {
+    const { bills } = setup();
+    const created = await bills.create(demo.id, { ...manualBill(), fieldSources: { amountPayable: "extracted" } }, {
+      readValues: { amountPayablePaisa: "16,421.50" },
+    });
+    if (!created.ok) throw new Error(JSON.stringify(created.error));
+    const view = await bills.get(demo.id, created.value.id);
+    expect(view.ok && view.value).toMatchObject({ entryMethod: "manual", fieldSources: {} });
+  });
+
+  it("treats malformed read values as nothing read", async () => {
+    const { bills, documents } = setup();
+    const upload = await documents.upload(demo.id, { purpose: "bill", connectionId: HOME, bytes: PDF });
+    if (!upload.ok) throw new Error("upload");
+    const created = await bills.create(demo.id, manualBill({ documentId: upload.value.id }), { readValues: ["amountPayablePaisa"] });
+    if (!created.ok) throw new Error(JSON.stringify(created.error));
+    const view = await bills.get(demo.id, created.value.id);
+    expect(view.ok && Object.values(view.value.fieldSources).every((s) => s === "manual")).toBe(true);
   });
 
   it("warns when the detected reference number does not match, keeping numbers masked", async () => {

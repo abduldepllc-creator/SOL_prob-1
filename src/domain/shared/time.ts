@@ -150,3 +150,12 @@ export function addMonths(month: MonthKey, months: number): MonthKey {
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1 + months, 1));
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
 }
+
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "1 Feb 2026": a calendar day for display, independent of locale and time zone. */
+export function formatDayKey(date: DateKey): string {
+  const m = DATE_KEY.exec(date);
+  if (!m) throw new RangeError(`Invalid date ${date}`);
+  return `${Number(m[3])} ${MONTH_NAMES[Number(m[2]) - 1]} ${m[1]}`;
+}

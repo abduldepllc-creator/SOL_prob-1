@@ -13,6 +13,7 @@ export const PROTECTED_PATH_PREFIXES = [
   "/simulator",
   "/investigator",
   "/alerts",
+  "/tariffs",
   "/settings",
 ] as const;
 

@@ -18,4 +18,7 @@ export const PROVIDERS: readonly Provider[] = [
   { id: "b1000000-0000-4000-8000-000000000008", code: "SEPCO", name: "Sukkur Electric Power Company", region: "Sukkur", isActive: true, sortOrder: 80 },
   { id: "b1000000-0000-4000-8000-000000000009", code: "PESCO", name: "Peshawar Electric Supply Company", region: "Peshawar", isActive: true, sortOrder: 90 },
   { id: "b1000000-0000-4000-8000-000000000010", code: "QESCO", name: "Quetta Electric Supply Company", region: "Quetta", isActive: true, sortOrder: 100 },
+  // Added in Phase 3 (migration 0014). DESCO is deliberately not listed.
+  { id: "b1000000-0000-4000-8000-000000000011", code: "TESCO", name: "Tribal Areas Electricity Supply Company", region: "Peshawar", isActive: true, sortOrder: 110 },
+  { id: "b1000000-0000-4000-8000-000000000012", code: "HAZECO", name: "Hazara Electric Supply Company", region: "Abbottabad", isActive: true, sortOrder: 120 },
 ];

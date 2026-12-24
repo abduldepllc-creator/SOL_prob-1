@@ -22,7 +22,9 @@ describe("supabase/seed.sql matches the mock reference data", () => {
   });
 
   it("contains no tariff rates or user data", () => {
-    expect(seed).not.toMatch(/insert into public\.(tariff_versions|tariff_slabs|electricity_connections|meters|profiles)/i);
+    expect(seed).not.toMatch(
+      /insert into public\.(tariff_sources|tariff_versions|tariff_charges|tariff_adjustments|tariff_adjustment_providers|tax_rules|tax_rule_provider_exclusions|tariff_slabs|electricity_connections|meters|profiles)/i,
+    );
   });
 
   // Audit I7: time-of-use is the meter's metering mode, never a tariff category.
@@ -63,6 +65,20 @@ describe("supabase/migrations", () => {
     expect(tables).toBeGreaterThan(0);
   });
 
+  // Only the owner-approved rates migration (round 5) may load tariff rows. Its
+  // content is generated from src/data/reference/approved-tariffs.ts and
+  // checked in tests/unit/data/approved-tariffs-migration.test.ts. A later
+  // approved tariff needs its own new file, added here deliberately.
+  const RATE_MIGRATIONS = ["20261226000200_approved_tariffs_2026.sql"];
+
+  it("load tariff rates only in the approved rates migrations", () => {
+    for (const file of RATE_MIGRATIONS) expect(files, file).toContain(file);
+    for (const file of files.filter((f) => !RATE_MIGRATIONS.includes(f))) {
+      const sql = readFileSync(join(dir, file), "utf8");
+      expect(sql, file).not.toMatch(/insert into public\.(tariff_sources|tariff_versions|tariff_charges|tariff_adjustments|tariff_adjustment_providers|tax_rules|tax_rule_provider_exclusions)\b/i);
+    }
+  });
+
   // These migrations are frozen: any later schema change needs a NEW file.
   // If this test fails, revert the edit and add a migration instead.
   it("are not edited after being frozen", () => {
@@ -92,4 +108,13 @@ const FROZEN_MIGRATIONS = {
   "20261223001000_ocr_extractions.sql": "5b1cac899547f8ae4788126fb00117af290498ce040179bafc2b4dd3c72c171e",
   "20261223001100_meter_setting_corrections.sql": "933555dec95b10b8287a41d32dbc7e1f464fdcefc85464631d35aadd8ecc850b",
   "20261223001200_storage.sql": "00dc84522db86e660121d83db51f8fda33becafca8b0a5f2d1df946117ebf97a",
+  // Phase 3
+  "20261224000100_meter_periods_no_overlap.sql": "4be25712baf8577f819f28fdbf295835f98c83c93078083bab07badd2e187786",
+  "20261224000200_reference_data_and_tariff_status.sql": "186d0c6e79d3ef7a1953b4aaff58c3d1aa3a1e5cbb9ab3d937a70482cf2b602d",
+  "20261224000300_tariff_reference.sql": "e79601f0d8484b1df0bbec4cbab0f74bb4438ea567ea5f131618c4dc937b8dcb",
+  "20261224000400_tariff_uncertain_start_and_peak_periods.sql": "8e2fa31dc1e4ce4bf032677e83bcc4c87a8562e5ea7d0f4dab136306d90df5da",
+  "20261225000100_unit_budgets.sql": "cf6be19969602e3b06da78e71545da83f98d624857d07b615de60bebf497c66b",
+  "20261226000100_tariff_replacement_and_next_reading_dates.sql": "a97646e6d92c0c53082463a414f0014b57cf8b4b5eb0af05797371541882e751",
+  "20261226000200_approved_tariffs_2026.sql": "d70439e065f7d5fb796ac85044698141d7ee2b0aa4d0052be2c1cb4856e4c602",
+  "20261227000100_next_reading_date_user_start.sql": "f47e08ba0fa624e313b75ffb51120cd029f41332250763fb1bd439e6a9ac553e",
 };

@@ -47,7 +47,11 @@ async function EditConnection({ params }: { params: Promise<{ id: string }> }) {
               sanctionedLoadKw: c.sanctionedLoadKw ?? "",
               meterMultiplier: c.meter?.multiplier ?? "1",
               status: c.status,
+              residentialStatus: c.residentialStatus ?? "",
+              isPrepaid: c.isPrepaid ? "yes" : "no",
+              hasNetMetering: c.hasNetMetering ? "yes" : "no",
             }}
+            residentialStatusHint={c.residentialStatusHint}
           />
         </CardContent>
       </Card>

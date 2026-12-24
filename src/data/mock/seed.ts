@@ -1,5 +1,5 @@
 import type { BillLineItem, BillRecord, BillRegisterReading } from "@/domain/bills/types";
-import type { ConnectionRecord, MeterRecord, ProtectedReferenceNumber } from "@/domain/connections/types";
+import { CONNECTION_TARIFF_DEFAULTS, type ConnectionRecord, type MeterRecord, type NewConnectionRecord, type ProtectedReferenceNumber } from "@/domain/connections/types";
 import type { Profile } from "@/domain/profiles/types";
 import type { MeterReadingRecord, ReadingValue } from "@/domain/readings/types";
 import { addDays, addMonths, toDateKey, toMonthKey, zonedLocalToInstant, type DateKey } from "@/domain/shared/time";
@@ -37,13 +37,14 @@ export function createDemoSeed(deps: SeedDependencies): MockDatabaseState {
   const connection = (
     id: string,
     userId: string,
-    fields: Omit<ConnectionRecord, "id" | "userId" | "referenceNumber" | "createdAt" | "updatedAt"> & {
+    fields: Omit<NewConnectionRecord, "id" | "referenceNumber"> & {
       referenceNumber: string;
       createdDaysAgo: number;
     },
   ): ConnectionRecord => {
     const { referenceNumber, createdDaysAgo, ...rest } = fields;
     return {
+      ...CONNECTION_TARIFF_DEFAULTS,
       id,
       userId,
       ...rest,
@@ -73,7 +74,10 @@ export function createDemoSeed(deps: SeedDependencies): MockDatabaseState {
     nickname: "Home (Demo)",
     referenceNumber: "DEMO 0000 0000 1001",
     meterType: "single_phase",
-    sanctionedLoadKw: "5.00",
+    // Below 5 kW with its status confirmed, so the demo shows an estimate, a forecast and a budget.
+    sanctionedLoadKw: "4.00",
+    residentialStatus: "unprotected",
+    residentialStatusConfirmedAt: daysAgo(21),
     status: "active",
     createdDaysAgo: 21,
   });
@@ -123,6 +127,8 @@ export function createDemoSeed(deps: SeedDependencies): MockDatabaseState {
     bills: activity.bills,
     documents: [],
     ocrExtractions: [],
+    unitBudgets: [],
+    nextReadingDates: [],
   };
 }
 
@@ -273,6 +279,7 @@ function createDemoActivity(
       issueDate: `${month}-27`,
       dueDate: `${addMonths(month, 1)}-08`,
       unitsBilled,
+      mdiKw: null,
       amountPayablePaisa: payable,
       // Demo late amount: a fixed illustrative difference, not a surcharge rule.
       amountAfterDueDatePaisa: payable + 150_000,
@@ -288,15 +295,36 @@ function createDemoActivity(
   const reg = (previous: number, current: number): BillRegisterReading[] => [
     { register: "total", previousReading: fixed2(previous), currentReading: fixed2(current) },
   ];
-  // [monthsAgo, previous, current, energy, fpa, taxes] — fixed demo amounts in rupees.
-  const homeBills: [number, number, number, number, number, number][] = [
-    [5, 16100, 16420, 11850, 790, 2210],
-    [4, 16420, 16765, 12930, 860, 2390],
-    [3, 16765, 17090, 12010, 815, 2280],
-    [2, 0, 340, 12570, 840, 2350],
-    [1, 340, 690, 13020, 880, 2430],
+  // Bill registers are read off the demo readings themselves (interpolated to the bill's reading date), so the
+  // printed present reading, the readings before it and the readings after it agree. A bill whose reading date is
+  // after the meter replacement starts from the new meter's opening reading (0) and bills the new meter only.
+  const valueOn = (meterId: string, day: DateKey, register: ReadingValue["register"] = "total"): number => {
+    const points = readings
+      .filter((r) => r.meterId === meterId && !readings.some((x) => x.supersedesId === r.id))
+      .map((r) => ({ t: Date.parse(r.readAt), v: Number(r.values.find((v) => v.register === register)!.value) }))
+      .sort((x, y) => x.t - y.t);
+    const t = Date.parse(at(day));
+    // The readings either side of the day; before the first or after the last, the nearest two (straight line).
+    const next = points.findIndex((p) => p.t >= t);
+    const k = next === -1 ? points.length - 1 : Math.max(1, next);
+    const [p0, p1] = [points[k - 1], points[k]];
+    return Math.max(0, p0.v + ((p1.v - p0.v) * (t - p0.t)) / (p1.t - p0.t));
+  };
+  const homeMeterOn = (day: DateKey) => (day >= replacedOn ? DEMO_NEW_HOME_METER_ID : oldHome.id);
+  // [monthsAgo, energy, fpa, taxes] — fixed demo amounts in rupees.
+  const homeBills: [number, number, number, number][] = [
+    [5, 11850, 790, 2210],
+    [4, 12930, 860, 2390],
+    [3, 12010, 815, 2280],
+    [2, 12570, 840, 2350],
+    [1, 13020, 880, 2430],
   ];
-  homeBills.forEach(([monthsAgo, previous, current, energy, fpa, taxes], i) => {
+  homeBills.forEach(([monthsAgo, energy, fpa, taxes], i) => {
+    const day = `${addMonths(toMonthKey(today), -monthsAgo)}-24`;
+    const previousDay = `${addMonths(toMonthKey(today), -monthsAgo - 1)}-24`;
+    const meterId = homeMeterOn(day);
+    const current = Math.round(valueOn(meterId, day));
+    const previous = homeMeterOn(previousDay) === meterId ? Math.round(valueOn(meterId, previousDay)) : 0;
     const units = current - previous;
     const lineItems = [
       item("energy", "Energy charges (demo)", energy),
@@ -310,11 +338,16 @@ function createDemoActivity(
     const payable = monthsAgo === 5 ? lineItems.reduce((a, li) => a + li.amountPaisa, 0) + 25_000 : undefined;
     bill(i + 1, c.home, monthsAgo, reg(previous, current), fixed2(units), lineItems, payable);
   });
-  const parentsBills: [number, [number, number], [number, number], number, number][] = [
-    [2, [4300, 4390], [19200, 19470], 14150, 2620],
-    [1, [4390, 4480], [19470, 19740], 14480, 2690],
+  // Parents' house (Demo): registers read off its time-of-use readings in the same way.
+  const parentsBills: [number, number, number][] = [
+    [2, 14150, 2620],
+    [1, 14480, 2690],
   ];
-  parentsBills.forEach(([monthsAgo, p, o, energy, taxes], i) => {
+  parentsBills.forEach(([monthsAgo, energy, taxes], i) => {
+    const day = `${addMonths(toMonthKey(today), -monthsAgo)}-24`;
+    const previousDay = `${addMonths(toMonthKey(today), -monthsAgo - 1)}-24`;
+    const p = [valueOn(parentsMeter.id, previousDay, "peak"), valueOn(parentsMeter.id, day, "peak")].map(Math.round);
+    const o = [valueOn(parentsMeter.id, previousDay, "off_peak"), valueOn(parentsMeter.id, day, "off_peak")].map(Math.round);
     const units = p[1] - p[0] + (o[1] - o[0]);
     bill(
       10 + i,

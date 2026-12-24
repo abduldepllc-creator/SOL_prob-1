@@ -1,8 +1,9 @@
 import type { BillExtraction, ExtractedField } from "@/domain/bills/ocr/types";
-import { BILL_TRACKED_FIELDS, type BillFieldSource, type BillLineItemType, type BillTrackedField } from "@/domain/bills/types";
+import { BILL_TRACKED_FIELDS, type BillLineItemType, type BillTrackedField } from "@/domain/bills/types";
 import type { MeterRegisterKind } from "@/domain/connections/types";
 import { formatDecimal } from "@/domain/shared/decimal";
 import { paisaToInput } from "@/lib/utils/money";
+import { BILL_FIELD_PAYLOAD_KEYS } from "@/lib/validation/bill-schemas";
 
 /**
  * The bill form's values (all strings, as typed) and conversions to and from
@@ -27,6 +28,7 @@ export interface BillFormValues {
   readingDate: string;
   dueDate: string;
   unitsBilled: string;
+  mdiKw: string;
   amountPayable: string;
   amountAfterDueDate: string;
   tariffCategoryId: string;
@@ -54,6 +56,7 @@ export function emptyBillValues(connectionId = "", tariffCategoryId = ""): BillF
     readingDate: "",
     dueDate: "",
     unitsBilled: "",
+    mdiKw: "",
     amountPayable: "",
     amountAfterDueDate: "",
     tariffCategoryId,
@@ -72,8 +75,6 @@ export type ReviewStatus = "found" | "uncertain" | "missing";
 
 export interface ReviewState {
   values: BillFormValues;
-  /** The values as read from the document, to work out extracted / corrected / manual on save. */
-  extracted: Partial<Record<BillTrackedField, string>>;
   status: Partial<Record<BillTrackedField, ReviewStatus>>;
   confidence: Partial<Record<BillTrackedField, number>>;
 }
@@ -131,48 +132,34 @@ export function reviewFromExtraction(extraction: BillExtraction, base: BillFormV
   // The tariff category is chosen by the user (prefilled from the connection), never read.
   status.tariffCategoryId = "missing";
 
-  const extracted: ReviewState["extracted"] = {};
-  const snapshot = trackedSnapshot(values);
-  for (const field of BILL_TRACKED_FIELDS) {
-    if (status[field] && status[field] !== "missing") extracted[field] = snapshot[field];
-  }
-  return { values, extracted, status, confidence };
+  return { values, status, confidence };
 }
 
 function round2(n: number) {
   return Math.round(n * 100) / 100;
 }
 
-/** A comparable string per tracked field. */
-export function trackedSnapshot(v: BillFormValues): Record<BillTrackedField, string> {
-  const norm = (s: string) => s.replace(/,/g, "").trim();
-  return {
-    billingMonth: v.billingMonth,
-    issueDate: v.issueDate,
-    readingDate: v.readingDate,
-    dueDate: v.dueDate,
-    unitsBilled: norm(v.unitsBilled),
-    amountPayable: norm(v.amountPayable),
-    amountAfterDueDate: norm(v.amountAfterDueDate),
-    tariffCategoryId: v.tariffCategoryId,
-    registers: JSON.stringify(BILL_REGISTERS.map((r) => [norm(v.registers[r].previous), norm(v.registers[r].current)])),
-    lineItems: JSON.stringify(v.lineItems.map((li) => [li.type, li.label.trim(), norm(li.amount)])),
-  };
-}
-
-/** extracted = read and kept; corrected = read then changed; manual = typed by the user. */
-export function fieldSourcesFor(values: BillFormValues, extracted: ReviewState["extracted"]): Record<BillTrackedField, BillFieldSource> {
-  const now = trackedSnapshot(values);
-  return Object.fromEntries(
-    BILL_TRACKED_FIELDS.map((f) => [f, extracted[f] === undefined ? "manual" : extracted[f] === now[f] ? "extracted" : "corrected"]),
-  ) as Record<BillTrackedField, BillFieldSource>;
+/**
+ * The values exactly as read from the document, in payload form, for the
+ * fields that were read. The server compares them with the saved values to
+ * decide extracted / corrected / manual; the browser never decides that.
+ */
+export function readValuesPayload(review: ReviewState, shownRegisters: readonly BillRegister[]): Record<string, unknown> {
+  const asRead: Record<string, unknown> = toBillPayload(review.values, shownRegisters);
+  const out: Record<string, unknown> = {};
+  for (const field of BILL_TRACKED_FIELDS) {
+    const key = BILL_FIELD_PAYLOAD_KEYS[field];
+    const status = review.status[field];
+    if (key !== null && status !== undefined && status !== "missing") out[key] = asRead[key];
+  }
+  return out;
 }
 
 /** The object the bill service validates (billInputSchema). Amount fields carry rupee strings. */
 export function toBillPayload(
   v: BillFormValues,
   shownRegisters: readonly BillRegister[],
-  extra: { documentId?: string | null; fieldSources?: Partial<Record<BillTrackedField, BillFieldSource>> } = {},
+  extra: { documentId?: string | null } = {},
 ) {
   return {
     connectionId: v.connectionId,
@@ -181,6 +168,7 @@ export function toBillPayload(
     readingDate: v.readingDate,
     dueDate: v.dueDate,
     unitsBilled: v.unitsBilled,
+    mdiKw: v.mdiKw,
     amountPayablePaisa: v.amountPayable,
     amountAfterDueDatePaisa: v.amountAfterDueDate,
     tariffCategoryId: v.tariffCategoryId,
@@ -188,7 +176,6 @@ export function toBillPayload(
       shownRegisters.map((r) => [r, { previousReading: v.registers[r].previous, currentReading: v.registers[r].current }]),
     ),
     lineItems: v.lineItems.map((li) => ({ type: li.type, label: li.label, amountPaisa: li.amount })),
-    fieldSources: extra.fieldSources ?? {},
     documentId: extra.documentId ?? "",
   };
 }
@@ -201,6 +188,7 @@ export function valuesFromBill(bill: {
   readingDate: string | null;
   dueDate: string | null;
   unitsBilled: string | null;
+  mdiKw: string | null;
   amountPayablePaisa: number;
   amountAfterDueDatePaisa: number | null;
   tariffCategoryId: string | null;
@@ -223,6 +211,7 @@ export function valuesFromBill(bill: {
     readingDate: bill.readingDate ?? "",
     dueDate: bill.dueDate ?? "",
     unitsBilled: bill.unitsBilled ? formatDecimal(bill.unitsBilled) : "",
+    mdiKw: bill.mdiKw ? formatDecimal(bill.mdiKw) : "",
     amountPayable: paisaToInput(bill.amountPayablePaisa),
     amountAfterDueDate: paisaToInput(bill.amountAfterDueDatePaisa),
     tariffCategoryId: bill.tariffCategoryId ?? "",

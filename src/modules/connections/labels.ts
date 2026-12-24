@@ -1,4 +1,4 @@
-import type { ConnectionStatus, MeterRegisterKind, MeterType, MeteringMode } from "@/domain/connections/types";
+import type { ConnectionStatus, MeterRegisterKind, MeterType, MeteringMode, ResidentialStatus } from "@/domain/connections/types";
 
 /** Human-readable labels (English). Centralized so translation can be added later. */
 export const METER_TYPE_LABELS: Record<MeterType, string> = {
@@ -27,4 +27,10 @@ export const REGISTER_LABELS: Record<MeterRegisterKind, string> = {
   off_peak: "Off-peak",
   import: "Import",
   export: "Export",
+};
+
+export const RESIDENTIAL_STATUS_LABELS: Record<ResidentialStatus, string> = {
+  lifeline: "Lifeline",
+  protected: "Protected",
+  unprotected: "Unprotected (non-protected)",
 };

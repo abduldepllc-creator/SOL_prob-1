@@ -7,9 +7,11 @@ import { getReferenceNumberProtector } from "@/lib/security/protector";
 
 import { createAuthService } from "./auth-service";
 import { createBillService } from "./bill-service";
+import { createBudgetService } from "./budget-service";
 import { createConnectionService } from "./connection-service";
 import { createDashboardService } from "./dashboard-service";
 import { createDocumentService } from "./document-service";
+import { createEstimateService } from "./estimate-service";
 import { createProfileService } from "./profile-service";
 import { createReadingService } from "./reading-service";
 import { createUsageService } from "./usage-service";
@@ -24,6 +26,7 @@ function buildServices() {
   const documents = createDocumentService({ repos, files: getFileStorage() });
   const connections = createConnectionService({ repos, protector, documents });
   const usage = createUsageService({ repos, missingReadingThresholdDays: getServerEnv().missingReadingThresholdDays });
+  const estimates = createEstimateService({ repos });
   return {
     auth: createAuthService({
       repos,
@@ -35,6 +38,8 @@ function buildServices() {
     connections,
     documents,
     readings: createReadingService({ repos }),
+    estimates,
+    budgets: createBudgetService({ repos, estimates }),
     bills: createBillService({ repos, protector, documents }),
     usage,
     dashboard: createDashboardService({ repos, connections, usage }),

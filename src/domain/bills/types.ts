@@ -68,6 +68,8 @@ export interface BillRecord {
   dueDate: string | null;
   /** numeric(12,2) string, or null when not entered. */
   unitsBilled: string | null;
+  /** Maximum demand indicator (kW) printed on a time-of-use bill; null when not given. Not read by OCR. */
+  mdiKw: string | null;
   amountPayablePaisa: number;
   amountAfterDueDatePaisa: number | null;
   tariffCategoryId: string | null;

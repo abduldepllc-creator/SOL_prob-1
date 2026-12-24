@@ -94,6 +94,8 @@ stays reserved for shadcn primitives.
 | **OCR runs in the browser** | Tesseract.js (English) and pdf.js are loaded only when a file is chosen, from `/vendor` (self-hosted, no CDN). PDFs use their text layer first and fall back to OCR of rendered pages. The recognised text stays in the browser's memory; only the reviewed values, per-field provenance and reading metadata are sent. A detected reference number is sent once for a fingerprint comparison and shown masked. If reading fails, the file is kept and the user types the values. |
 | **Per-provider parsers, none verified** | `domain/bills/ocr/layouts.ts` holds a generic layout and one config per provider. Every one has `testedOnRealSample: false` until it is checked against a real bill, and the review screen tells the user so. Only synthetic samples are in the repository. |
 | **Uploads through a route handler** | `POST /api/uploads` takes the raw body (not a Server Action), checks Origin and a custom header (CSRF), enforces 10 MB while streaming, checks the real file signature, strips photo metadata (including location) and stores the file under a random name. `GET /api/files/[id]` serves a file only to its owner (`private, no-store`, `nosniff`). |
+| **Estimates refuse rather than guess** (Phase 3) | `domain/tariffs/estimate.ts` is pure: it takes tariff data and one meter's period and returns either "Estimated charges before taxes" per tariff version, or `unavailable` with a reason (status not confirmed, prepaid, net metering, 5 kW+ without ToU readings, no approved tariff, …). Exact BigInt arithmetic (`domain/tariffs/arithmetic.ts`), each line rounded once to the paisa. Rules worked out rather than stated are returned as `derivedRules`. Items it cannot calculate are returned as `notIncluded`, never as zero. Sales tax is a separate line on "the charges shown". A period under two versions gets one estimate per version, never a blend; a version whose start date is uncertain also brings in its predecessor for periods touching the window. Days past the last approved version are never priced at old rates: the estimate covers the covered days' share and lists the rest as not included. Only approved rows are used (RLS, service and engine). The owner-approved real rows (round 5) are in `data/reference/approved-tariffs.ts`, mirrored by migration 0019; the mock adapter serves them by default (`MOCK_TARIFF_DATA=approved`, or `synthetic` for the made-up rows in `data/mock/synthetic-tariffs.ts`; unit tests use `synthetic`). |
+| **Bill provenance is decided on the server** | On create, the browser sends the values exactly as read (`readValues`, payload form); the bill service swaps each into the final payload, validates it the same way and compares. The browser never sends `extracted` / `corrected` / `manual` (closes P2-6). |
 | **RTL-ready** | `config/i18n.ts` drives `<html lang dir>`. Components use logical utilities (`ps/pe/ms/me/start/end`), and shadcn components were generated with RTL support. |
 
 ## Authentication (Phase 1: mock)
@@ -125,8 +127,49 @@ See [database.md](database.md#mock-adapter) for details. In short:
 
 The Phase 1 illustrative dashboard was removed in Phase 2: the dashboard now shows usage
 calculated from the user's readings, with a helpful empty state when there are none. Bill
-estimates and the budget are marked **Future feature**. The violet **Illustrative** badge
+estimates, the forecast and the unit budget are live from Phase 3 (below). The violet **Illustrative** badge
 remains reserved for demo content in later phases.
+
+## Bill estimate screen (Phase 3)
+
+- `/connections/[id]/estimate`, `/tariffs` (read-only) and a dashboard card. All three read through
+  `services.estimates` (`currentCycle`, `tariffOverview`), which check the signed-in user: another
+  user's connection is "not found".
+- **Cycle start:** the last bill's printed present reading and reading date. Without one, the user enters a start
+  date and reading (GET parameters, validated), and without either there is no estimate.
+- **Usage so far:** latest confirmed, non-superseded reading on the **same meter**, dated after the start day
+  (Karachi date of the reading instant; bill dates are calendar days), minus the start, times the multiplier. A
+  meter installed after the start gives a "meter replaced" refusal; a reading below the start gives a neutral
+  "your reading and your bill do not agree".
+- **Next reading date:** confirmed by the user; its month is the billing month. It is not a forecast: only the
+  usage measured so far is priced, and the screen says so. The form posts to a server action
+  (`modules/estimates/actions.ts`) that checks the date through `services.estimates.saveNextReadingDate` and saves it
+  for the cycle (repository `nextReadings`, table `next_reading_dates`). A date in the page address still overrides it
+  without saving. A new bill after the cycle start clears it. The dashboard uses the saved date to show the forecast.
+- **Backdated tariffs:** a version that replaced a withdrawn one shows a short note on every estimate that uses it
+  (see [tariff-update.md](tariff-update.md)).
+- **Refusals:** every engine reason and every cycle state has its own screen saying what to do, with links
+  (confirm status, add sanctioned load, meter settings, record a reading, add a bill, view tariffs).
+- **Synthetic data:** `TariffData.synthetic` is true only for the mock adapter's made-up rates. The service
+  refuses synthetic data when `NODE_ENV=production` (on top of the mock adapter being refused there), and the
+  UI shows a non-dismissable "SYNTHETIC — not real rates" banner plus a badge on each figure. Migration 0016
+  refuses synthetic sources in the database.
+- **Identical versions:** when two tariff versions give the same lines and total for a period, one card is
+  shown naming both (`VersionEstimate.sameAs`), with a short note; two cards only when they differ.
+- The cycle states and forms are shared with the forecast page through `src/modules/estimates/cycle-view.tsx`.
+
+## Forecast and unit budget (Phase 3, round 4)
+
+- `/forecast` and `/budget` (connection picker, `?connection=<id>`), linked from the connection page and the
+  dashboard. Method, minimum data and backtest: [forecast.md](forecast.md).
+- `services.estimates.forecastCycle` forecasts the cycle's units (`src/domain/forecast/`), then prices low,
+  likely and high **separately** with `estimateBill`; with no approved tariff it returns the units forecast only.
+  Labelled "Estimated charges before taxes", never "your next bill", with "Not included" visible.
+- `services.budgets` (`view`, `active`, `set`, `end`) checks the signed-in user on every call; another user's
+  connection is "not found". `budgetStatus` (`src/domain/budget/budget.ts`) is pure. Units only.
+- Repository `budgets` (`budget-repository.ts`), mock `mock-budget-repository.ts`, table `unit_budgets` (0017).
+- The mock schema version is **6** (round 5 added saved next reading dates). A local mock database from an earlier
+  round is refused at startup: run `npm run mock:reset` with the dev server stopped.
 
 ## Adding a feature in a later phase
 

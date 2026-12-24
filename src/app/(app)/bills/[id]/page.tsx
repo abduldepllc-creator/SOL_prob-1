@@ -107,6 +107,12 @@ async function Bill({ params }: { params: Promise<{ id: string }> }) {
                 <Row label="Units billed" bill={b} field="unitsBilled">
                   <span className="numeric">{b.unitsBilled ? `${formatDecimal(b.unitsBilled)} kWh` : "—"}</span>
                 </Row>
+                {b.mdiKw ? (
+                  <div className="grid gap-1 py-3 sm:grid-cols-3 sm:gap-4">
+                    <dt className="text-sm text-muted-foreground">Maximum demand (MDI)</dt>
+                    <dd className="numeric text-sm font-medium sm:col-span-2">{formatDecimal(b.mdiKw)} kW</dd>
+                  </div>
+                ) : null}
                 <Row label="Issue date" bill={b} field="issueDate">
                   {b.issueDate ? formatDate(b.issueDate) : "—"}
                 </Row>
