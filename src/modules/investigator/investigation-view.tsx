@@ -275,8 +275,10 @@ export function HowItWorks() {
         <p>Each part is rounded to the paisa once; the later parts are differences, so everything adds up exactly. Changing the order would move rupees between parts.</p>
         <p>
           “Worth checking” uses the owner’s limits: units per day changed by {LIMITS.unitsPerDayChangePercent}% or more and by at least{" "}
-          {LIMITS.minimumUnitsChange} units; billing days differ by {LIMITS.billingDaysDifference} or more; or a reading is estimated or missing. These
-          are BijliWise settings, not official rules.
+          {LIMITS.minimumUnitsChange} units; billing days differ by {LIMITS.billingDaysDifference} or more; a reading is estimated or missing; the bill
+          starts from a different reading than last month’s bill ended (not after a meter replacement, nor when last month’s bill is missing); or your
+          own reading and the bill’s reading on the same date are more than {LIMITS.ownReadingDifferenceUnits} units apart. These are BijliWise
+          settings, not official rules.
         </p>
       </div>
     </details>

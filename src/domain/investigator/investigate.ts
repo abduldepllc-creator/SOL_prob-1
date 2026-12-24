@@ -1,7 +1,7 @@
 import { OWNER_SETTINGS } from "@/config/owner-settings";
 import type { BillLineItem, BillLineItemType, BillRegisterReading } from "@/domain/bills/types";
 import type { MeterRecord, ResidentialStatus } from "@/domain/connections/types";
-import { divRound, effectiveReadings, registerDifference, scaledToDecimal } from "@/domain/readings/usage";
+import { divRound, effectiveReadings, scaledToDecimal } from "@/domain/readings/usage";
 import type { ReadingForUsage } from "@/domain/readings/types";
 import { toScaledBigInt } from "@/domain/shared/decimal";
 import { formatPaisa, toPaisa } from "@/domain/shared/money";
@@ -217,7 +217,7 @@ function billFindings(input: InvestigateInput, bill: InvestigatorBill, facts: Bi
       if (toScaledBigInt(r.previousReading, 2) !== toScaledBigInt(last.currentReading, 2)) {
         out.push({
           code: "reading_changed",
-          level: "info",
+          level: "worth_checking",
           title: "The starting reading is different from the last bill",
           detail: `This bill starts from ${fmtUnits(r.previousReading)}, but the ${monthName(before.billingMonth)} bill ended at ${fmtUnits(last.currentReading)}. The reading may have been corrected, or a value may have been typed differently.`,
           nextStep: "Compare the readings printed on both bills with what you saved.",
@@ -235,7 +235,7 @@ function billFindings(input: InvestigateInput, bill: InvestigatorBill, facts: Bi
       nextStep: "Check that the bill shows the old meter's final reading and the new meter's first reading.",
     });
   }
-  out.push(...ownReadingFindings(input, bill, facts));
+  out.push(...ownReadingFindings(input, bill, facts, replaced));
   const arrears = sumType(bill, "arrears");
   if (arrears !== 0) {
     out.push({
@@ -276,14 +276,12 @@ function meterReplacedIn(input: InvestigateInput, from: DateKey | null, to: Date
   );
 }
 
-function ownReadingFindings(input: InvestigateInput, bill: InvestigatorBill, facts: BillFacts): Finding[] {
+function ownReadingFindings(input: InvestigateInput, bill: InvestigatorBill, facts: BillFacts, replaced: boolean): Finding[] {
   const out: Finding[] = [];
+  const day = (r: ReadingForUsage) => toDateKey(Date.parse(r.readAt));
   const from = facts.periodStart;
   const to = bill.readingDate;
-  if (!from || !to) return out;
-  const day = (r: ReadingForUsage) => toDateKey(Date.parse(r.readAt));
-  const inPeriod = input.readings.filter((r) => day(r) >= from && day(r) <= to);
-  if (inPeriod.some((r) => r.supersedesId !== null)) {
+  if (from && to && input.readings.some((r) => r.supersedesId !== null && day(r) >= from && day(r) <= to)) {
     out.push({
       code: "own_readings_corrected",
       level: "info",
@@ -292,34 +290,38 @@ function ownReadingFindings(input: InvestigateInput, bill: InvestigatorBill, fac
       nextStep: null,
     });
   }
-  if (bill.unitsBilled === null) return out;
-  // Your own readings on exactly the bill's two reading dates, on the same meter.
+  // Your own reading on the same date as a reading printed on the bill (decision, Part A 2): more than the owner's
+  // limit apart is worth checking, a smaller difference is information. The start date is skipped after a meter
+  // replacement (the old and the new meter's readings are not comparable).
   const effective = effectiveReadings(input.readings);
-  for (const meter of input.meters) {
-    const start = effective.find((r) => r.meterId === meter.id && day(r) === from);
-    const end = [...effective].reverse().find((r) => r.meterId === meter.id && day(r) === to);
-    if (!start || !end || start.id === end.id) continue;
-    let total = 0n;
-    let complete = end.values.length > 0;
-    for (const v of end.values) {
-      const s = start.values.find((x) => x.register === v.register);
-      const diff = s ? registerDifference(s, v) : null;
-      if (diff === null) complete = false;
-      else total += diff * toScaledBigInt(meter.multiplier, 4); // scale 6
+  const checks: { date: DateKey; which: "previous" | "present" }[] = [];
+  if (to) checks.push({ date: to, which: "present" });
+  if (from && !replaced) checks.push({ date: from, which: "previous" });
+  let worst: { gap: bigint; own: string; printed: string; date: DateKey; which: "previous" | "present" } | null = null;
+  for (const { date, which } of checks) {
+    // Only a reading of the meter that was in place on that date (installed on or before it, or date not known; not removed before it).
+    const onMeter = new Set(input.meters.filter((m) => (m.installedAt === null || m.installedAt <= date) && (m.removedAt === null || m.removedAt >= date)).map((m) => m.id));
+    const own = [...effective].reverse().find((r) => day(r) === date && onMeter.has(r.meterId));
+    if (!own) continue;
+    for (const r of bill.registers) {
+      const printed = which === "present" ? r.currentReading : r.previousReading;
+      const mine = own.values.find((v) => v.register === r.register);
+      if (printed === null || !mine) continue;
+      const diff = toScaledBigInt(mine.value, 2) - toScaledBigInt(printed, 2);
+      const gap = diff < 0n ? -diff : diff;
+      if (gap > 0n && (!worst || gap > worst.gap)) worst = { gap, own: mine.value, printed, date, which };
     }
-    if (!complete) continue;
-    const billed = toScaledBigInt(bill.unitsBilled, 6);
-    const gap = total - billed;
-    if (gap > 1_000_000n || gap < -1_000_000n) {
-      out.push({
-        code: "own_readings_differ",
-        level: "info",
-        title: "Your own readings give a different number of units",
-        detail: `Your readings on the bill's two reading dates give ${units2(divRound(total, 10_000n))} units; the bill shows ${fmtUnits(bill.unitsBilled)}.`,
-        nextStep: "Compare your readings with the readings printed on the bill.",
-      });
-    }
-    break;
+  }
+  if (worst) {
+    const limit = BigInt(LIMITS.ownReadingDifferenceUnits) * 100n;
+    const big = worst.gap > limit;
+    out.push({
+      code: "own_readings_differ",
+      level: big ? "worth_checking" : "info",
+      title: big ? "Your own reading is different from the bill's reading" : "Your own reading is slightly different from the bill's reading",
+      detail: `On ${formatDayKey(worst.date)} you read ${fmtUnits(worst.own)}; the bill's ${worst.which} reading for that date is ${fmtUnits(worst.printed)} (${units2(worst.gap)} apart).`,
+      nextStep: big ? "Look at your meter again and compare it with the reading printed on the bill." : null,
+    });
   }
   return out;
 }

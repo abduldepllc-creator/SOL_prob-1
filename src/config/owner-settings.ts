@@ -18,7 +18,12 @@ export const OWNER_SETTINGS = {
     minimumUnitsChange: 20,
     /** Billing days differ by at least this many days. */
     billingDaysDifference: 3,
-    /** Any estimated or missing reading is always worth checking (no number). */
+    /** Your own reading and the bill's reading on the same date differ by MORE than this many units (Part A, 2026-12-25). */
+    ownReadingDifferenceUnits: 5,
+    /**
+     * Always worth checking, with no number: an estimated or missing reading, and a starting reading different from
+     * the last bill's final reading (not after a meter replacement, nor when the previous month's bill is missing).
+     */
   },
   /** In-app alerts (decisions 5 and 6). Used from Phase 4C; recorded now so all limits stay together. */
   alerts: {
@@ -30,5 +35,10 @@ export const OWNER_SETTINGS = {
     nearLimitPercent: 10,
     /** A dismissed alert comes back at most this many times, and only if the situation gets worse. */
     maxReturnsAfterDismiss: 1,
+    /**
+     * Forecast update alert (recorded 2026-12-25): the likely forecast changed by at least `percent` AND at least
+     * `minimumUnits` units, or moved into another slab; shown at most once every `atMostEveryDays` days.
+     */
+    forecastChange: { percent: 10, minimumUnits: 20, orNewSlab: true, atMostEveryDays: 7 },
   },
 } as const;

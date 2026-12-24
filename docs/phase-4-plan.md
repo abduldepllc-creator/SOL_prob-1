@@ -121,9 +121,19 @@ Official limits (200 units protected, 100 units lifeline) are kept separately, w
 - Decision 3 reads "20 units" as the change in the bill's **total** units (20 units a day would be far too high). When
   billing days are not known, the 20% is taken on total units, and the page says so.
 - Decision 4 replaces the plan's "units first, rupees later": the simulator will show both.
-- Decision 5 sets no limit for the "forecast update" alert in the plan; it will be asked again before 4C.
+- Decision 5 set no limit for the "forecast update" alert; decision 5a (below) sets it.
 - Decision 5 adds "near a slab, protected or lifeline limit" alerts, which the plan did not list. That fits spec
   module I ("consumption increase warnings").
+
+### Added 2026-12-25 (after the phone check of 4A)
+
+| # | Decision |
+|---|---|
+| 3a | Also worth checking: the bill's starting reading differs from the last bill's final reading. Not after a meter replacement, and not when the previous month's bill is missing. |
+| 3b | Also worth checking: your own reading and the bill's reading have the **same date** and differ by **more than 5 units**. A smaller difference is information only. Readings on other dates are not compared. |
+| 5a | Forecast update alert (for 4C, recorded now): the likely forecast changes by 10% or more **and** by at least 20 units, or moves into a new slab; at most once a week. |
+
+These are in `src/config/owner-settings.ts` (`ownReadingDifferenceUnits`, `alerts.forecastChange`) with tests.
 
 ## Phase 4A as built: the bill investigator
 
@@ -149,10 +159,11 @@ add up exactly to the change (tested on 400 synthetic bill pairs). Without an en
 (or with 0 units on the earlier bill), the rupees are not split: the whole change is "not explained" and only the units
 and days are explained, and the page says so.
 
-**Notes and "worth checking".** Worth checking only for decision 3's cases: a large use change, 3 or more days
-difference, an estimated reading, a missing reading. Everything else is information with a simple next step: first
-bill, missing months, a meter replacement (in this bill or the earlier one), a different starting reading from the last
-bill, a corrected own reading, own readings that give different units, arrears, credits, charges not entered, a charge on
+**Notes and "worth checking".** Worth checking only for decisions 3, 3a and 3b: a large use change, 3 or more days
+difference, an estimated reading, a missing reading, a different starting reading from the last month's bill, and your
+own reading more than 5 units from the bill's reading on the same date. Everything else is information with a simple
+next step: first bill, missing months, a meter replacement (in this bill or the earlier one), a corrected own reading,
+an own reading up to 5 units from the bill's, arrears, credits, charges not entered, a charge on
 only one bill, a different slab, above the 200-unit protected or 100-unit lifeline limit, a new approved tariff, a
 different tariff category. No appliance is named; nobody is accused of theft or of a faulty meter (tested).
 

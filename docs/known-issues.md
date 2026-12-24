@@ -97,6 +97,6 @@ cannot prove the following:
 | P4-1 | The split prices the units and days parts at the earlier bill's **own average price per unit** (energy charge ÷ units). Everything a change in that average price explains goes to "slab or rate change"; it is not split further into slab, status and tariff. The neutral notes (slab changed, above 200 units, new tariff) say which of those happened. |
 | P4-2 | Billing days are known only when the bill for the month just before is saved with a reading date. Otherwise days are "not known" and the units part includes them (said on the page). |
 | P4-3 | "Was the reading estimated?" is answered by the user (migration 0021); OCR does not read it. Older bills stay "not answered". |
-| P4-4 | A different starting reading from the last bill (`reading_changed`) and the user's own readings differing from the bill are shown as information, not "worth checking", because decision 3 lists only use, days and estimated or missing readings. |
-| P4-5 | Own readings are compared with the bill only when the user has readings on exactly the bill's two reading dates. |
+| P4-4 | ~~Different starting reading and own readings shown as information only.~~ Resolved 2026-12-25 (decisions 3a and 3b): both are now "worth checking" within the owner's limits. |
+| P4-5 | Own readings are compared with the bill only on the bill's own reading dates (same day, Pakistan time). A reading a day earlier or later is not compared. |
 | P4-6 | The demo bills' energy line is the demo units × an illustrative Rs 35 (not a tariff), so the demo split reads sensibly. The demo Home bill that spans the meter replacement bills the new meter only, which the page explains. |

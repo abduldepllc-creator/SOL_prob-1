@@ -331,29 +331,106 @@ describe("cases", () => {
     const oct = bill("2026-10", { cur: "1300.00" });
     const nov = bill("2026-11", { prev: "1280.00", cur: "1580.00" });
     const f = run([oct, nov], nov).findings.find((x) => x.code === "reading_changed")!;
-    expect(f.level).toBe("info");
+    expect(f.level).toBe("worth_checking"); // Part A, item 1
     expect(f.detail).toMatch(/starts from 1280, but the October 2026 bill ended at 1300/);
   });
 
+  const reading = (id: string, day: string, value: string, supersedesId: string | null = null): ReadingForUsage => ({
+    id,
+    meterId: METER,
+    readAt: `${day}T04:00:00.000Z`,
+    kind: "regular",
+    status: "confirmed",
+    supersedesId,
+    values: [{ register: "total", value, rolledOver: false, dialDigits: null }],
+  });
+
   it("corrected own reading in the period: noted, and only the corrected value is used", () => {
-    const oct = bill("2026-10", { day: "2026-10-24" });
+    const oct = bill("2026-10", { day: "2026-10-24", cur: "1000.00" });
     const nov = bill("2026-11", { day: "2026-11-24", units: "300.00" });
-    const reading = (id: string, day: string, value: string, supersedesId: string | null = null): ReadingForUsage => ({
-      id,
-      meterId: METER,
-      readAt: `${day}T04:00:00.000Z`,
-      kind: "regular",
-      status: "confirmed",
-      supersedesId,
-      values: [{ register: "total", value, rolledOver: false, dialDigits: null }],
-    });
     const readings = [reading("r1", "2026-10-24", "1000.00"), reading("r2", "2026-11-24", "1350.00"), reading("r3", "2026-11-24", "1300.00", "r2")];
     const r = run([oct, nov], nov, { readings });
     expect(codes(r.findings)).toContain("own_readings_corrected");
-    expect(codes(r.findings)).not.toContain("own_readings_differ"); // the corrected 1300 gives 300 units, as billed
-    const wrong = [reading("r1", "2026-10-24", "1000.00"), reading("r2", "2026-11-24", "1350.00")];
-    const d = run([oct, nov], nov, { readings: wrong }).findings.find((x) => x.code === "own_readings_differ")!;
-    expect(d.detail).toBe("Your readings on the bill's two reading dates give 350 units; the bill shows 300.");
+    expect(codes(r.findings)).not.toContain("own_readings_differ"); // the corrected 1300 matches the bill
+  });
+
+  describe("your own reading on the same date as the bill's reading (Part A, item 2)", () => {
+    const oct = bill("2026-10", { day: "2026-10-24", cur: "1000.00" });
+    const nov = bill("2026-11", { day: "2026-11-24", prev: "1000.00", cur: "1300.00" });
+
+    it("the limit is kept in owner-settings.ts: more than 5 units", () => {
+      expect(OWNER_SETTINGS.investigator.ownReadingDifferenceUnits).toBe(5);
+    });
+
+    it("more than 5 units apart on the present reading date: worth checking", () => {
+      const f = run([oct, nov], nov, { readings: [reading("r1", "2026-11-24", "1306.00")] }).findings.find((x) => x.code === "own_readings_differ")!;
+      expect(f.level).toBe("worth_checking");
+      expect(f.title).toBe("Your own reading is different from the bill's reading");
+      expect(f.detail).toBe("On 24 Nov 2026 you read 1306; the bill's present reading for that date is 1300 (6 apart).");
+    });
+
+    it("exactly 5 units apart: information only", () => {
+      const f = run([oct, nov], nov, { readings: [reading("r1", "2026-11-24", "1295.00")] }).findings.find((x) => x.code === "own_readings_differ")!;
+      expect(f.level).toBe("info");
+      expect(f.title).toBe("Your own reading is slightly different from the bill's reading");
+    });
+
+    it("5.01 units apart: worth checking (exact decimals, no rounding)", () => {
+      const f = run([oct, nov], nov, { readings: [reading("r1", "2026-11-24", "1305.01")] }).findings.find((x) => x.code === "own_readings_differ")!;
+      expect(f.level).toBe("worth_checking");
+    });
+
+    it("the same value: no finding", () => {
+      const r = run([oct, nov], nov, { readings: [reading("r1", "2026-11-24", "1300.00"), reading("r2", "2026-10-24", "1000.00")] });
+      expect(codes(r.findings)).not.toContain("own_readings_differ");
+    });
+
+    it("a reading on a different date is not compared, however far apart", () => {
+      const r = run([oct, nov], nov, { readings: [reading("r1", "2026-11-23", "1400.00")] });
+      expect(codes(r.findings)).not.toContain("own_readings_differ");
+    });
+
+    it("the start date is compared with the bill's previous reading", () => {
+      const f = run([oct, nov], nov, { readings: [reading("r1", "2026-10-24", "990.00")] }).findings.find((x) => x.code === "own_readings_differ")!;
+      expect(f.level).toBe("worth_checking");
+      expect(f.detail).toBe("On 24 Oct 2026 you read 990; the bill's previous reading for that date is 1000 (10 apart).");
+    });
+
+    it("a reading of a different meter is not compared", () => {
+      const other = { ...reading("r1", "2026-11-24", "50.00"), meterId: "another-meter" };
+      expect(codes(run([oct, nov], nov, { readings: [other] }).findings)).not.toContain("own_readings_differ");
+    });
+
+    it("after a meter replacement the start date is not compared", () => {
+      const meters = [
+        { id: METER, installedAt: "2020-01-01", removedAt: "2026-11-10", multiplier: "1.0000", meteringMode: "standard" as const },
+        { id: "new-meter", installedAt: "2026-11-10", removedAt: null, multiplier: "1.0000", meteringMode: "standard" as const },
+      ];
+      const r = run([oct, nov], nov, { meters, readings: [reading("r1", "2026-10-24", "990.00")] });
+      expect(codes(r.findings)).not.toContain("own_readings_differ");
+    });
+  });
+
+  describe("a different starting reading (Part A, item 1)", () => {
+    it("is worth checking when the previous month's bill ended elsewhere", () => {
+      const oct = bill("2026-10", { cur: "1290.00" });
+      const nov = bill("2026-11", { prev: "1300.00", cur: "1600.00" });
+      const f = run([oct, nov], nov).findings.find((x) => x.code === "reading_changed")!;
+      expect(f.level).toBe("worth_checking");
+      expect(run([oct, nov], nov).worthChecking).toBe(true);
+    });
+
+    it("is not raised when the readings join up", () => {
+      const oct = bill("2026-10", { cur: "1300.00" });
+      const nov = bill("2026-11", { prev: "1300.00", cur: "1600.00" });
+      expect(codes(run([oct, nov], nov).findings)).not.toContain("reading_changed");
+    });
+
+    it("is not raised when the previous month's bill is missing", () => {
+      const sep = bill("2026-09", { cur: "900.00" });
+      const nov = bill("2026-11", { prev: "1300.00", cur: "1600.00" });
+      expect(codes(run([sep, nov], nov).findings)).not.toContain("reading_changed");
+    });
   });
 
   it("missing reading: worth checking", () => {
