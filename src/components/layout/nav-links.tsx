@@ -10,7 +10,7 @@ function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function NavLink({ item, onNavigate }: { item: NavItem; onNavigate?: () => void }) {
+function NavLink({ item, onNavigate, count = null }: { item: NavItem; onNavigate?: () => void; count?: number | null }) {
   const pathname = usePathname();
   const active = isActive(pathname, item.href);
   const Icon = item.icon;
@@ -35,6 +35,15 @@ function NavLink({ item, onNavigate }: { item: NavItem; onNavigate?: () => void 
         aria-hidden="true"
       />
       <span className="flex-1 truncate">{item.label}</span>
+      {count ? (
+        <span
+          className="numeric rounded-full bg-sidebar-primary px-1.5 py-px text-[0.6875rem] font-semibold text-sidebar-primary-foreground"
+          data-testid="nav-alert-count"
+        >
+          {count > 99 ? "99+" : count}
+          <span className="sr-only"> {count === 1 ? "alert" : "alerts"}</span>
+        </span>
+      ) : null}
       {!item.available ? (
         <span className="rounded-full border border-sidebar-border px-1.5 py-px text-[0.625rem] font-semibold tracking-wide text-sidebar-muted uppercase">
           Soon
@@ -45,7 +54,7 @@ function NavLink({ item, onNavigate }: { item: NavItem; onNavigate?: () => void 
 }
 
 /** Sidebar navigation shared by the desktop sidebar and the mobile sheet. */
-export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+export function NavLinks({ onNavigate, alertCount = null }: { onNavigate?: () => void; alertCount?: number | null }) {
   return (
     <nav aria-label="Main" className="flex flex-1 flex-col gap-6">
       {NAV_SECTIONS.map((section) => (
@@ -54,7 +63,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             {section.title}
           </p>
           {section.items.map((item) => (
-            <NavLink key={item.href} item={item} onNavigate={onNavigate} />
+            <NavLink key={item.href} item={item} onNavigate={onNavigate} count={item.href === "/alerts" ? alertCount : null} />
           ))}
         </div>
       ))}

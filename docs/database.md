@@ -31,6 +31,7 @@ All schema changes live in `supabase/migrations/` and are applied in filename or
 | `20261226000200_approved_tariffs_2026.sql` | **The owner-approved real rows (round 5):** 10 sources, 24 versions (CY2026-V1 and V2 for 12 providers), 314 charges, 4 adjustments (QTA Q2, QTA Q3, FFCA Dec-2026, FFCA Jan–Feb 2027), 2 tax rules. Generated from `src/data/reference/approved-tariffs.ts` and checked against it by a test. See [tariff-review-2026.md](tariff-review-2026.md) §0e. |
 | `20261227000100_next_reading_date_user_start.sql` | `next_reading_dates.start_total / start_peak / start_off_peak`: the start reading a user typed (no bill), saved with the date so the dashboard can show that cycle's forecast; check `next_reading_dates_start_values` |
 | `20261228000100_bill_reading_estimated.sql` | **Phase 4A.** `bills.reading_estimated` (boolean, null = not answered): the user's answer from the bill to "was the reading estimated?". Used by the bill investigator; column grants for insert and update; RLS unchanged |
+| `20261229000100_alert_dismissals.sql` | **Phase 4C.** `alert_dismissals`: which in-app alert a user dismissed, at what severity, and how often (at most twice). Owner-only RLS, default access revoked in the same file, no DELETE. Alerts themselves are not stored: they are worked out when a page opens |
 
 Rules:
 
@@ -152,6 +153,19 @@ Integrity:
 - Trigger `unit_budgets_freeze_ended`: an ended budget cannot be changed. Removing a budget ends it.
 - RLS enabled and default access revoked in the same file. Grants: SELECT; INSERT (`user_id`,
   `connection_id`, `units`); UPDATE (`units`, `status`, `ended_at`); no DELETE. Owner-only policies.
+
+### `alert_dismissals` (0022)
+- One row per dismissed alert: `user_id`, `connection_id`, `alert_key` (for example `bill_due:<bill id>`,
+  `limit:<cycle start>:200`; check `^[a-z_]+:[a-z0-9:._-]{1,160}$`), `severity` (1–9, the severity when last
+  dismissed), `dismiss_count` (1 or 2), `dismissed_at`, timestamps.
+- Primary key `(connection_id, alert_key)`: one row per alert and connection.
+- Composite FK `(connection_id, user_id)` → `electricity_connections (id, user_id)`, on delete cascade, so a
+  dismissal can only point at its owner's connection.
+- RLS enabled and default access revoked in the same file. Grants: SELECT; INSERT (`user_id`, `connection_id`,
+  `alert_key`, `severity`); UPDATE (`severity`, `dismiss_count`, `dismissed_at`); no DELETE. Owner-only policies.
+  The key cannot be changed after insert.
+- Rules (in the app, `src/domain/alerts/alerts.ts`): a dismissed alert comes back once, only at a higher severity;
+  dismissed again (count 2), it stays hidden. A new cycle or a new bill has new keys, so it starts fresh.
 
 ### Backdated replacement, unconfirmed exemptions (0018)
 - `tariff_adjustments.unconfirmed_exemptions`: groups for which no official source settles whether they pay the
@@ -351,6 +365,7 @@ ownership. Signed URLs are not used.
 | ocr_extractions | — | SELECT / INSERT own |
 | unit_budgets | — | SELECT own; INSERT own (`user_id`, `connection_id`, `units`); UPDATE `units`, `status`, `ended_at`; no DELETE |
 | next_reading_dates | — | SELECT / DELETE own; INSERT own (listed columns); UPDATE `cycle_start`, `next_reading_date` |
+| alert_dismissals | — | SELECT own; INSERT own (`user_id`, `connection_id`, `alert_key`, `severity`); UPDATE `severity`, `dismiss_count`, `dismissed_at`; no DELETE |
 | function `replace_meter` | — | EXECUTE (SECURITY INVOKER) |
 | storage.objects in `bijliwise-documents` | — | SELECT / DELETE objects in their own folder; no INSERT/UPDATE |
 
@@ -419,8 +434,9 @@ See [setup.md](setup.md#3-supabase-database-optional-in-phases-14).
 | Owner-change triggers | Patches can never change `id`, `userId` or `createdAt`. |
 | Connection + first meter in one transaction | `connections.create` writes both in one mock transaction. |
 | One active meter | Edits correct the active meter in place; no second active meter is created. |
-| Meter cascade | Deleting a connection deletes its meters, readings, corrections, bills, documents (and then their files), unit budgets and the saved next reading date. |
+| Meter cascade | Deleting a connection deletes its meters, readings, corrections, bills, documents (and then their files), unit budgets, the saved next reading date and alert dismissals. |
 | `next_reading_dates`, `bills_clear_next_reading_date` | `mock-next-reading-repository.ts` (same range check, owner only); the mock bill repository clears the row on create and update exactly as the trigger does. Removed with the connection. |
+| `alert_dismissals` (0022) | `mock-alert-dismissal-repository.ts`: same key and severity checks, at most two dismissals per alert, another user's connection returns `NOT_FOUND`. Mock schema version 7: an older local file database needs `npm run mock:reset`. |
 | `unit_budgets_one_active_per_connection`, frozen ended budgets | `mock-budget-repository.ts`: `setActive` updates the active budget or creates one; `endActive` ends it. Another user's connection returns `NOT_FOUND`. |
 | Append-only readings, duplicate times, settings lock, one bill per month | Same checks in `mock-reading-repository.ts` / `mock-bill-repository.ts`, with the same error codes the services map from SQL. |
 | `replace_meter` | One mock transaction: closing reading, old meter removed, new meter, opening reading. |
@@ -454,5 +470,6 @@ Storage and failure behaviour:
 ## Planned tables (later phases)
 
 These will each arrive as new migrations, with `user_id` and composite FKs where they are
-user-owned: usage_forecasts (record the `tariff_versions.id` used), alerts, appliances.
-The tariff tables arrived in Phase 3 (0015), unit budgets in 0017.
+user-owned: usage_forecasts (record the `tariff_versions.id` used), appliances.
+The tariff tables arrived in Phase 3 (0015), unit budgets in 0017, alert dismissals in 0022 (alerts themselves are
+worked out, not stored).

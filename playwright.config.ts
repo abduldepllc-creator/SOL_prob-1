@@ -25,7 +25,7 @@ export default defineConfig({
     { name: "desktop-chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: /responsive\.spec\.ts/ },
     // Phone layout: the responsive checks, the Phase 2 flows (bills, readings, timeline), the Phase 3 estimate screens
     // the Phase 4A bill investigator and the Phase 4B simulator.
-    { name: "mobile-chromium", use: { ...devices["Pixel 7"] }, testMatch: /(responsive|bills|readings|estimates|forecast-budget|investigator|simulator)\.spec\.ts/ },
+    { name: "mobile-chromium", use: { ...devices["Pixel 7"] }, testMatch: /(responsive|bills|readings|estimates|forecast-budget|investigator|simulator|alerts)\.spec\.ts/ },
   ],
   webServer: {
     command: `npx next dev --port ${PORT}`,

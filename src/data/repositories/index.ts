@@ -1,3 +1,4 @@
+import type { AlertDismissalRepository } from "./alert-dismissal-repository";
 import type { AuthRepository } from "./auth-repository";
 import type { BillFilter, BillRepository } from "./bill-repository";
 import type { BudgetRepository } from "./budget-repository";
@@ -10,6 +11,7 @@ import type { ReadingRepository } from "./reading-repository";
 import type { ProviderRepository, TariffCategoryRepository, TariffRepository } from "./reference-repositories";
 
 export type {
+  AlertDismissalRepository,
   AuthRepository,
   BillFilter,
   BillRepository,
@@ -39,4 +41,5 @@ export interface Repositories {
   documents: DocumentRepository;
   budgets: BudgetRepository;
   nextReadings: NextReadingDateRepository;
+  alertDismissals: AlertDismissalRepository;
 }

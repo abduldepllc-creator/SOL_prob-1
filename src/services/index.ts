@@ -5,6 +5,7 @@ import { getFileStorage, getRepositories, isMockAdapter } from "@/data";
 import { PRIMARY_DEMO_ACCOUNT } from "@/data/mock/demo-accounts";
 import { getReferenceNumberProtector } from "@/lib/security/protector";
 
+import { createAlertService } from "./alert-service";
 import { createAuthService } from "./auth-service";
 import { createBillService } from "./bill-service";
 import { createBudgetService } from "./budget-service";
@@ -46,6 +47,7 @@ function buildServices() {
     usage,
     investigator: createInvestigatorService({ repos }),
     simulator: createSimulatorService({ repos, estimates }),
+    alerts: createAlertService({ repos }),
     dashboard: createDashboardService({ repos, connections, usage }),
   };
 }

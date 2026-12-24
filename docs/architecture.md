@@ -202,6 +202,23 @@ remains reserved for demo content in later phases.
   resets the in-memory mock database only when `E2E_TEST_RESET=1` (set by `playwright.config.ts`), the mock adapter runs
   in memory, and it is not production. Otherwise the route answers 404.
 
+## In-app alerts (Phase 4C)
+
+- `/alerts`, with a count on the menu (sidebar and the phone menu button) and a line on the dashboard. In-app only:
+  alerts are worked out when a page opens; no email, SMS or background job.
+- `src/domain/alerts/alerts.ts` is pure: one rule per type (bill due, meter reading expected, unit budget, slab /
+  protected / lifeline limit, use increase per day, forecast change), each with a stable key and a severity; then
+  dismissals (`applyDismissals`) and grouping per connection (`groupAlerts`: the units and forecast are said once, the
+  low-confidence note once). Limits come from `OWNER_SETTINGS.alerts`. Rules and "worse" per type:
+  [phase-4-plan.md](phase-4-plan.md) (Phase 4C).
+- `services.alerts` (`src/services/alert-service.ts`) checks the signed-in user, gathers each connection's facts from
+  the same services as the forecast page (`estimates.forecastCycle`, `slabLimits`, bills, budget) and works out the
+  forecast as it stood 7 days ago by running the estimate service on the readings and bills up to that day. `dismiss`
+  accepts only an alert showing now on the user's own connection; otherwise "not found".
+- `src/modules/alerts/server.ts` caches the list per request (React `cache`), so the menu count and the page share
+  one calculation. The dismiss server action revalidates the layout so the count follows.
+- Dates are Asia/Karachi days (`toDateKey`); the day limits change at Karachi midnight.
+
 ## Adding a feature in a later phase
 
 1. Domain types and pure logic go in `src/domain/<feature>/`, with unit tests.

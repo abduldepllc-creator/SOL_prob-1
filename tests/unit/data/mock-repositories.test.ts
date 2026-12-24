@@ -266,3 +266,40 @@ describe("reference repositories", () => {
     expect((await repos.tariffCategories.getById("c1000000-0000-4000-8000-000000000002"))?.isActive).toBe(false);
   });
 });
+
+describe("mock alert dismissal repository (mirrors migration 0022)", () => {
+  it("records a dismissal for the owner only, at most twice per alert", async () => {
+    const { repos } = createTestContext();
+    const [home] = await repos.connections.listByUser(demo.id);
+    const first = await repos.alertDismissals.dismiss(demo.id, home.id, "bill_due:abc", 1);
+    expect(first).toMatchObject({ ok: true, value: { userId: demo.id, connectionId: home.id, alertKey: "bill_due:abc", severity: 1, dismissCount: 1 } });
+    const second = await repos.alertDismissals.dismiss(demo.id, home.id, "bill_due:abc", 2);
+    expect(second).toMatchObject({ ok: true, value: { severity: 2, dismissCount: 2 } });
+    expect(await repos.alertDismissals.dismiss(demo.id, home.id, "bill_due:abc", 3)).toMatchObject({ ok: false, error: { code: "VALIDATION" } });
+    expect(await repos.alertDismissals.listByUser(demo.id)).toHaveLength(1);
+  });
+
+  it("another user can neither dismiss on, nor see, the owner's connection", async () => {
+    const { repos } = createTestContext();
+    const [home] = await repos.connections.listByUser(demo.id);
+    expect(await repos.alertDismissals.dismiss(neighbour.id, home.id, "bill_due:abc", 1)).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+    await repos.alertDismissals.dismiss(demo.id, home.id, "bill_due:abc", 1);
+    expect(await repos.alertDismissals.listByUser(neighbour.id)).toEqual([]);
+  });
+
+  it("refuses a malformed key or severity", async () => {
+    const { repos } = createTestContext();
+    const [home] = await repos.connections.listByUser(demo.id);
+    for (const [key, severity] of [["Bill:1", 1], ["bill_due:", 1], ["bill_due:x", 0], ["bill_due:x", 10], ["bill_due:x", 1.5]] as const) {
+      expect(await repos.alertDismissals.dismiss(demo.id, home.id, key, severity)).toMatchObject({ ok: false, error: { code: "VALIDATION" } });
+    }
+  });
+
+  it("removing the connection removes its dismissals", async () => {
+    const { repos } = createTestContext();
+    const [home] = await repos.connections.listByUser(demo.id);
+    await repos.alertDismissals.dismiss(demo.id, home.id, "bill_due:abc", 1);
+    expect((await repos.connections.delete(demo.id, home.id)).ok).toBe(true);
+    expect(await repos.alertDismissals.listByUser(demo.id)).toEqual([]);
+  });
+});

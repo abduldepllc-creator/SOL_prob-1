@@ -30,6 +30,7 @@ function emptyState(): MockDatabaseState {
     ocrExtractions: [],
     unitBudgets: [],
     nextReadingDates: [],
+    alertDismissals: [],
   };
 }
 
@@ -239,7 +240,7 @@ describe("mock database failure handling (audit I5)", () => {
     await fileDb(filePath).read(() => null);
     const phase1 = JSON.stringify({ ...emptyState(), schemaVersion: 2, readings: undefined, bills: undefined });
     writeFileSync(filePath, phase1);
-    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 2, expected 6[\s\S]*mock:reset/);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 2, expected 7[\s\S]*mock:reset/);
     expect(readFileSync(filePath, "utf8")).toBe(phase1);
   });
 
@@ -248,7 +249,7 @@ describe("mock database failure handling (audit I5)", () => {
     await fileDb(filePath).read(() => null);
     const phase2 = JSON.stringify({ ...emptyState(), schemaVersion: 3 });
     writeFileSync(filePath, phase2);
-    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 3, expected 6[\s\S]*mock:reset/);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 3, expected 7[\s\S]*mock:reset/);
     expect(readFileSync(filePath, "utf8")).toBe(phase2);
   });
 
@@ -257,7 +258,7 @@ describe("mock database failure handling (audit I5)", () => {
     await fileDb(filePath).read(() => null);
     const phase3a = JSON.stringify({ ...emptyState(), schemaVersion: 4, unitBudgets: undefined });
     writeFileSync(filePath, phase3a);
-    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 4, expected 6[\s\S]*mock:reset/);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 4, expected 7[\s\S]*mock:reset/);
     expect(readFileSync(filePath, "utf8")).toBe(phase3a);
   });
 
@@ -266,8 +267,17 @@ describe("mock database failure handling (audit I5)", () => {
     await fileDb(filePath).read(() => null);
     const phase3b = JSON.stringify({ ...emptyState(), schemaVersion: 5, nextReadingDates: undefined });
     writeFileSync(filePath, phase3b);
-    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 5, expected 6[\s\S]*mock:reset/);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 5, expected 7[\s\S]*mock:reset/);
     expect(readFileSync(filePath, "utf8")).toBe(phase3b);
+  });
+
+  it("refuses a file without alert dismissals (schema version 6): it needs npm run mock:reset", async () => {
+    const filePath = tempFile();
+    await fileDb(filePath).read(() => null);
+    const phase4b = JSON.stringify({ ...emptyState(), schemaVersion: 6, alertDismissals: undefined });
+    writeFileSync(filePath, phase4b);
+    await expect(fileDb(filePath).read(() => null)).rejects.toThrow(/schemaVersion 6, expected 7[\s\S]*mock:reset/);
+    expect(readFileSync(filePath, "utf8")).toBe(phase4b);
   });
 
   it("detects another process writing the same file instead of overwriting it (single-process only)", async () => {

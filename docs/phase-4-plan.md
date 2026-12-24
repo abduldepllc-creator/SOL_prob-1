@@ -1,8 +1,8 @@
 # Phase 4 plan: bill investigator, usage simulator, in-app alerts
 
 **Status (2026-12-25): plan approved, owner decisions recorded below. Phase 4A (bill investigator) is merged (pull
-request 3). Phase 4B (simulator) is built on branch `phase-4b-simulator`, one pull request, not merged. Phase 4C (alerts)
-is not started.**
+request 3). Phase 4B (simulator) is merged (pull request 4). Phase 4C (alerts) is built on branch `phase-4c-alerts`, one
+pull request, not merged.**
 
 **Order (owner decision 7, 2026-12-24):** Phase 4 is built **here, on the local mock data**. Then Phase 5A (real
 Supabase database and login) is done on the owner's second computer, using [new-machine-setup.md](new-machine-setup.md).
@@ -259,3 +259,48 @@ slab) or Rs 90 (201–300 slab). Quarterly adjustment Rs 0.50 a unit. Time of us
 
 All three are unit tests (`tests/unit/services/simulator-service.test.ts`). On the demo data (approved tariffs, 31-day
 bill), the end-to-end tests check a slab crossing (378 → 298 units, "Drops to 300 units or below") and a time-of-use home.
+
+## Phase 4C plan and as built: in-app alerts
+
+**Owner's brief (2026-12-25), in short.** Six alert types, the limits in `owner-settings.ts`. In-app only, worked out
+when a page opens (no email, SMS or background job). One alert per event, grouped per connection so related alerts do
+not repeat the same message. A dismissed alert returns once, only if the situation gets worse; a new cycle starts
+fresh. Low-confidence forecasts say so; no forecast, no forecast alert. What happened, why it matters, one next step,
+in calm words. Connection name, a count on the menu, an empty state. Asia/Karachi dates. Dismissals in a new table
+with Row Level Security.
+
+**How an alert is identified.** Every alert has a key made of its type, the connection, the cycle (or the bill) and
+the event, e.g. `budget:<cycle start>:<budget id>`. The same situation always gives the same key, so opening pages
+again never makes a new alert. A new bill starts a new cycle, which gives new keys: everything starts fresh.
+
+**Dismissing.** Table `alert_dismissals` (migration 0022) stores, per user, connection and key, the alert's severity
+when it was dismissed and how many times it was dismissed. A dismissed alert stays hidden unless its severity is now
+higher ("worse") and it has been dismissed only once (`maxReturnsAfterDismiss: 1`). Dismissing it again hides it for
+good (for that key). Only an alert that is showing right now can be dismissed.
+
+| Alert | Shows when | Severity, and what "worse" means | Key (event) |
+|---|---|---|---|
+| Meter reading expected | The next reading date for this cycle is 0–3 days away (`daysBefore`): the date the user confirmed or, if none, the date suggested from past bills' reading dates (the alert says which). | 1 = in 1–3 days; 2 = today. Worse = the day arrives. | cycle start + date |
+| Bill due / due date passed | The newest bill's due date is 0–3 days away, or has passed. The app does not record payments, so it says "the due date has passed", never "unpaid". It stops when a newer bill is saved. | 1 = due in 1–3 days; 2 = due today; 3 = due date passed. Worse = a later stage. | bill |
+| Use higher than the last bill | Expected units a day this cycle (likely forecast ÷ cycle days) are 20% or more (`increasePercent`) above the last bill's units a day (its units ÷ its billing days). Needs the last bill's billing days. | The 20-point band of the increase: 20–39% = 1, 40–59% = 2, … Worse = the next band. | cycle start |
+| Near or past a limit | The likely forecast is within 10% (`nearLimitPercent`) below a slab limit, the 200-unit protected limit (protected homes) or the 100-unit lifeline limit (lifeline homes), or above it, or the units so far are already above it. A slab limit counts only when the last bill was at or below it (otherwise being above it is usual); the protected and lifeline limits always count. Only the most serious limit is shown. | 1 = near; 2 = likely to go past; 3 = already past. Worse = a later stage. | cycle start + limit |
+| Unit budget | The likely forecast is above the active budget, or the units so far already are. | 1 = likely to be exceeded (including "out of reach"); 2 = exceeded. Worse = exceeded. | cycle start + budget |
+| Forecast changed | The likely forecast differs from the forecast as it stood 7 days ago (worked out again from the readings up to then) by 10% or more AND 20 units or more, or it is in another slab (`forecastChange`). Weeks are counted from the cycle start, and one week gives one event, so at most one alert a week. No forecast now or a week ago: no alert. | 1 = one condition (size or new slab); 2 = both. Worse = both. | cycle start + week |
+
+**Grouping.** Alerts are grouped by connection under its name. The group shows the cycle's facts once (units so far,
+the forecast and its confidence), so the limit, budget, use and forecast alerts each say only what is theirs. Alerts
+that use the forecast say so when its confidence is low. When the budget is the same number as the limit alert's limit, the two would say the same
+thing, so only the limit alert is shown, with "This is also your unit budget." (both always have the same stage).
+The low-confidence note is said once per group.
+
+**Where it shows.** `/alerts` (groups, each alert with what happened, why it matters, one next step and Dismiss; a
+label when an alert came back because it got worse; an empty state), a count next to Alerts in the menu and on the
+phone's menu button, and a line in the dashboard's "Needs attention" card.
+
+**Cases.** Several connections: one group each. No bills: no bill, use or limit-from-bill alerts; reading and budget
+alerts still work from a typed cycle start. Meter replaced during the cycle: the cycle has no usage or forecast
+(as on the forecast page), so only bill alerts show. Corrected readings: only the corrected value is used, so a
+correction can make an alert go away (tested).
+
+**Dates.** "Today" is the Asia/Karachi date of the moment the page opens; day counts are whole calendar days, tested
+just before and after midnight in Karachi.
