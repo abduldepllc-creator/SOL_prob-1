@@ -34,8 +34,9 @@ const check = (condition, okMessage, failMessage = okMessage) => (condition ? pa
 // --- Privilege allow-list (the intended end state) ----------------------------
 // "PRIV" is a table-level privilege, "PRIV(column)" a column-level one.
 const METER_COLUMNS = ["serial_number", "metering_mode", "multiplier", "installed_at", "removed_at"];
+// 0021 (Phase 4A) adds reading_estimated: the user's answer from the bill.
 const BILL_COLUMNS = ["billing_month", "issue_date", "reading_date", "due_date", "units_billed", "amount_payable_paisa",
-  "amount_after_due_date_paisa", "tariff_category_id", "field_sources", "mdi_kw"];
+  "amount_after_due_date_paisa", "tariff_category_id", "field_sources", "mdi_kw", "reading_estimated"];
 const cols = (priv, ...columns) => columns.map((c) => `${priv}(${c})`);
 const ALLOWED = {
   providers: { anon: ["SELECT"], authenticated: ["SELECT"] },
@@ -852,6 +853,16 @@ check(retired.rows[0].n === 3, "the three residential sub-categories are retired
   check((await asUser(B, `select start_peak from next_reading_dates where connection_id = '${a1}'`)).length === 0, "migration 0020: another user cannot read the saved start reading", "B read A's start");
   await asUser(A, billRead("2027-01-01", "2027-01-20"));
   check((await asUser(A, `select 1 from next_reading_dates where connection_id = '${a1}'`)).length === 0, "migration 0020: a later bill still clears the saved date and start", "not cleared");
+
+  // Migration 0021: whether the bill says its reading was estimated (owner only; null = not answered).
+  const estBill = randomUUID();
+  await asUser(A, billSql(estBill, A, a1, "2027-02-01"));
+  check((await asUser(A, `select reading_estimated from bills where id = '${estBill}'`))[0]?.reading_estimated === null, "migration 0021: a bill starts with the estimated-reading answer not given", "not null by default");
+  await asUser(A, `update bills set reading_estimated = true where id = '${estBill}'`);
+  check((await asUser(A, `select reading_estimated from bills where id = '${estBill}'`))[0]?.reading_estimated === true, "migration 0021: the owner records that the bill's reading was estimated", "not saved");
+  check((await asUser(B, `update bills set reading_estimated = false where id = '${estBill}' returning id`)).length === 0, "migration 0021: another user cannot change the answer", "B changed A's answer");
+  check((await asUser(B, `select reading_estimated from bills where id = '${estBill}'`)).length === 0, "migration 0021: another user cannot read the answer", "B read A's answer");
+  check((await as("anon", null, `select 1 from bills where id = '${estBill}'`).catch(() => [])).length === 0, "migration 0021: a visitor who is not signed in cannot read it", "anon read it");
 }
 
 // Data for the account-deletion cascade below.

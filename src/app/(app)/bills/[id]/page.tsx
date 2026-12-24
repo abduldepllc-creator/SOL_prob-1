@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, FileText, Pencil, ShieldAlert, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowLeft, FileText, Pencil, SearchCheck, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -68,6 +68,11 @@ async function Bill({ params }: { params: Promise<{ id: string }> }) {
         actions={
           <>
             <Button asChild variant="outline">
+              <Link href={`/investigator?connection=${b.connection.id}&bill=${b.id}`}>
+                <SearchCheck data-icon="inline-start" /> What changed?
+              </Link>
+            </Button>
+            <Button asChild variant="outline">
               <Link href={`/bills/${b.id}/edit`}>
                 <Pencil data-icon="inline-start" /> Edit
               </Link>
@@ -111,6 +116,14 @@ async function Bill({ params }: { params: Promise<{ id: string }> }) {
                   <div className="grid gap-1 py-3 sm:grid-cols-3 sm:gap-4">
                     <dt className="text-sm text-muted-foreground">Maximum demand (MDI)</dt>
                     <dd className="numeric text-sm font-medium sm:col-span-2">{formatDecimal(b.mdiKw)} kW</dd>
+                  </div>
+                ) : null}
+                {b.readingEstimated !== null ? (
+                  <div className="grid gap-1 py-3 sm:grid-cols-3 sm:gap-4">
+                    <dt className="text-sm text-muted-foreground">Reading</dt>
+                    <dd className="text-sm font-medium sm:col-span-2">
+                      {b.readingEstimated ? "Estimated (as the bill says)" : "Read from the meter"}
+                    </dd>
                   </div>
                 ) : null}
                 <Row label="Issue date" bill={b} field="issueDate">

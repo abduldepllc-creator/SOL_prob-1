@@ -1,7 +1,7 @@
 # Phase 4 plan: bill investigator, usage simulator, in-app alerts
 
-**Status: plan only (2026-12-24). No Phase 4 code is written until the owner approves this plan and answers the
-decisions at the end.**
+**Status (2026-12-24): plan approved, owner decisions recorded below. Phase 4A (bill investigator) is built on branch
+`phase-4a-investigator`, one pull request. Phase 4B (simulator) and 4C (alerts) are not started.**
 
 **Order (owner decision 7, 2026-12-24):** Phase 4 is built **here, on the local mock data**. Then Phase 5A (real
 Supabase database and login) is done on the owner's second computer, using [new-machine-setup.md](new-machine-setup.md).
@@ -47,10 +47,12 @@ APIs or AI; automatic bill retrieval or tariff scraping; payments; any new tarif
 - **Committed migrations stay frozen.** New tables are added to `FROZEN_MIGRATIONS` and `ALLOWED`; neither check is
   weakened. Phase 4 migrations are applied to Supabase in 5A together with the earlier ones.
 
-## Feature 1: bill investigator (no new table)
+## Feature 1: bill investigator (Phase 4A)
 
 Compares a chosen bill with earlier bills and the user's own readings for the same connection, and explains possible
-reasons for each change. Everything is worked out from data already stored, so **no migration is needed**.
+reasons for each change. **Change from the plan:** decision 3 needs to know whether a bill's reading was estimated, which
+nothing stored, so migration 0021 adds one optional column, `bills.reading_estimated`, answered by the user on the bill
+form. Everything else is worked out from data already stored. As built, see "Phase 4A as built" below.
 
 | Step | What | Tests |
 |---|---|---|
@@ -97,30 +99,96 @@ needed and they work the same on the mock and on Supabase. Only the user's "dism
 Each feature updates `docs/architecture.md`, `docs/database.md` (for the two new tables), `docs/known-issues.md` and
 the README status. The new-machine guide's migration count is updated when migrations are added.
 
-## Decisions needed from the owner
+## Owner decisions (2026-12-24)
 
-1. **Order of the features.** Recommended: investigator (4.1–4.5, no new table), then simulator (4.6–4.8), then alerts
-   (4.9–4.11, which reuse the forecast and budget).
-2. **Investigator comparisons.** Compare with the previous bill only, or also with the same month last year (useful for
-   summer and winter)? Recommended: both, when that bill exists.
-3. **When a change is "worth checking".** Recommended starting points: units per day changed by 25% or more; billing days
-   outside 27–35; own readings differ from billed units by more than 2 units. You can change these.
-4. **Simulator.**
-   - (a) Should the simulator offer typical wattages to pick from? These would be labelled "typical, check your appliance's
-     label", and that wording needs your approval. The alternative is that the user always types the wattage.
-     Recommended: the user types it.
-   - (b) Units only, or also an estimated rupee amount using the approved tariff rates? The rupee amount would carry the
-     same "Estimated, before items not included" labels as the forecast. Recommended: units first; rupees as a later step
-     if you want it.
-   - (c) Should what-if scenarios be saved, or only shown? Recommended: only shown.
-5. **Alert thresholds.** Recommended starting points:
-   - reading reminder 2 days before the saved date;
-   - consumption increase 25%;
-   - due-date reminder 3 days before;
-   - forecast update 10%.
-6. **Dismissed alerts.** Should a dismissed alert come back if the situation gets worse (for example the budget overrun
-   grows)? Recommended: yes, once, with new wording.
-7. **Money budget.** The spec's budget coach (module F) uses rupees; Phase 3 built a **unit** budget. Recommended: keep
-   units in Phase 4; alerts use the unit budget.
-8. **Review stops.** Should I stop for your approval after each feature (three pull requests), or build all three on one
-   branch? Recommended: one pull request per feature.
+| # | Decision |
+|---|---|
+| 1 | Order: investigator, simulator, alerts. |
+| 2 | Compare with the previous bill, and with the same month last year if it exists. |
+| 3 | Worth checking: units per day changed by 20% or more **and** by at least 20 units; billing days differ by 3 or more; any estimated or missing reading. |
+| 4 | Simulator: editable typical wattages with a source, labelled as examples. Show units and rupees. Scenarios are not saved. Rupee change = full estimate before minus full estimate after, never units × rate. |
+| 5 | Alerts: 3 days before a reading date or due date; a 20% increase; within 10% of a slab limit, the 200-unit protected limit or the lifeline limit. |
+| 6 | A dismissed alert returns once, only if the situation gets worse. |
+| 7 | Unit budget only. |
+| 8 | One pull request per feature. |
+
+All limits are in one settings file, `src/config/owner-settings.ts`. **They are the owner's choices, not official rules.**
+Official limits (200 units protected, 100 units lifeline) are kept separately, with their source, in
+`src/domain/investigator/tariff-terms.ts`.
+
+**Checked against the plan and the spec: no conflict.** Notes:
+- Decision 3's "estimated reading" needed a new optional bill field (migration 0021, above).
+- Decision 3 reads "20 units" as the change in the bill's **total** units (20 units a day would be far too high). When
+  billing days are not known, the 20% is taken on total units, and the page says so.
+- Decision 4 replaces the plan's "units first, rupees later": the simulator will show both.
+- Decision 5 set no limit for the "forecast update" alert; decision 5a (below) sets it.
+- Decision 5 adds "near a slab, protected or lifeline limit" alerts, which the plan did not list. That fits spec
+  module I ("consumption increase warnings").
+
+### Added 2026-12-25 (after the phone check of 4A)
+
+| # | Decision |
+|---|---|
+| 3a | Also worth checking: the bill's starting reading differs from the last bill's final reading. Not after a meter replacement, and not when the previous month's bill is missing. |
+| 3b | Also worth checking: your own reading and the bill's reading have the **same date** and differ by **more than 5 units**. A smaller difference is information only. Readings on other dates are not compared. |
+| 5a | Forecast update alert (for 4C, recorded now): the likely forecast changes by 10% or more **and** by at least 20 units, or moves into a new slab; at most once a week. |
+
+These are in `src/config/owner-settings.ts` (`ownReadingDifferenceUnits`, `alerts.forecastChange`) with tests.
+
+## Phase 4A as built: the bill investigator
+
+**Comparisons.** The chosen bill (default: the newest) against the previous saved bill, and against the bill for the
+same month last year when there is one (shown once if it is also the previous bill). Billing days run from the reading
+date of the bill for the month just before to this bill's reading date; without that bill they are "not known". Units
+are compared **per day**, so a longer bill is not mistaken for higher use.
+
+**The split, in paisa, in this order** (the order matters: each step is priced on what the steps before it left over).
+E0 and E1 are the energy lines of the earlier and the chosen bill, U0 and U1 their units, D0 and D1 their days, and
+Q = E0 × U1 ÷ U0 (this bill's units at the earlier bill's average price per unit), rounded to the paisa:
+
+1. **Billing days** = E0 × (D1 − D0) ÷ D0, rounded (0 when days are not known; then step 2 includes it, and the page
+   says so).
+2. **Units (use per day)** = Q − E0 − step 1.
+3. **Slab or rate change** = E1 − Q.
+4. **Fixed charge**, 5. **fuel and quarterly adjustments**, 6. **taxes**, 7. **other charges**, 8. **arrears and
+   credits**: the change in those lines. Arrears and credits are their own part, so they are never counted as use.
+9. **Not explained** = the change in the amount payable minus 1–8. Always shown; its reason is never guessed.
+
+Rounding is half away from zero, once in step 1 and once in Q; the other parts are differences, so the nine parts always
+add up exactly to the change (tested on 400 synthetic bill pairs). Without an energy line on both bills, or without units
+(or with 0 units on the earlier bill), the rupees are not split: the whole change is "not explained" and only the units
+and days are explained, and the page says so.
+
+**Notes and "worth checking".** Worth checking only for decisions 3, 3a and 3b: a large use change, 3 or more days
+difference, an estimated reading, a missing reading, a different starting reading from the last month's bill, and your
+own reading more than 5 units from the bill's reading on the same date. Everything else is information with a simple
+next step: first bill, missing months, a meter replacement (in this bill or the earlier one), a corrected own reading,
+an own reading up to 5 units from the bill's, arrears, credits, charges not entered, a charge on
+only one bill, a different slab, above the 200-unit protected or 100-unit lifeline limit, a new approved tariff, a
+different tariff category. No appliance is named; nobody is accused of theft or of a faulty meter (tested).
+
+### Worked example 1 (check by hand)
+
+Previous bill (November): 300 units over 30 days; energy Rs 9,000, fixed Rs 200, fuel adjustment Rs 600, taxes
+Rs 1,500, TV fee Rs 35; payable Rs 11,335. This bill (December): 363 units over 33 days; energy Rs 11,616, fixed Rs 200,
+fuel adjustment Rs 726, quarterly adjustment Rs 100, taxes Rs 1,900, TV fee Rs 35, arrears Rs 500; payable Rs 15,102.
+
+- Units per day: 300 ÷ 30 = 10, then 363 ÷ 33 = 11: **+10%**, so use alone is not worth checking. 3 more days: **worth checking**.
+- Units: +63 = 30 from the 3 extra days (10 a day × 3) + 33 from using 1 more a day (1 × 33).
+- Q = 9,000 × 363 ÷ 300 = Rs 10,890.
+- Billing days = 9,000 × 3 ÷ 30 = **Rs 900**. Units = 10,890 − 9,000 − 900 = **Rs 990**. Slab or rate = 11,616 − 10,890 = **Rs 726**.
+- Adjustments = (726 + 100) − 600 = **Rs 226**. Taxes = 1,900 − 1,500 = **Rs 400**. Arrears = **Rs 500**. Fixed and other = 0.
+- Total change = 15,102 − 11,335 = Rs 3,767. Parts 1–8 = 3,742, so **not explained = Rs 25**.
+
+### Worked example 2 (check by hand)
+
+Previous bill (October): 240 units over 30 days, payable Rs 7,000. This bill (November): 330 units over 30 days, payable
+Rs 10,500, the bill says the reading was estimated. No charge lines were entered on either bill.
+
+- Units per day: 8, then 11: (11 − 8) ÷ 8 = 37.5%, shown as **+38%**; units +90 (all from more use, 0 from days). Both
+  limits are passed: **worth checking**. The estimated reading: **worth checking**.
+- No energy lines: the rupees are not split. **Not explained = Rs 3,500**, and the page says only units and days are
+  explained.
+
+Both examples are unit tests (`tests/unit/domain/investigator.test.ts`); example 2 is also an end-to-end test on desktop
+and phone.

@@ -30,6 +30,7 @@ All schema changes live in `supabase/migrations/` and are applied in filename or
 | `20261226000100_tariff_replacement_and_next_reading_dates.sql` | `tariff_adjustments.unconfirmed_exemptions`; `tariff_versions.replaces_version_id/_code` and the replacement trigger (backdated tariffs); `next_reading_dates` (the next reading date a user confirmed, cleared by a new bill) |
 | `20261226000200_approved_tariffs_2026.sql` | **The owner-approved real rows (round 5):** 10 sources, 24 versions (CY2026-V1 and V2 for 12 providers), 314 charges, 4 adjustments (QTA Q2, QTA Q3, FFCA Dec-2026, FFCA Jan–Feb 2027), 2 tax rules. Generated from `src/data/reference/approved-tariffs.ts` and checked against it by a test. See [tariff-review-2026.md](tariff-review-2026.md) §0e. |
 | `20261227000100_next_reading_date_user_start.sql` | `next_reading_dates.start_total / start_peak / start_off_peak`: the start reading a user typed (no bill), saved with the date so the dashboard can show that cycle's forecast; check `next_reading_dates_start_values` |
+| `20261228000100_bill_reading_estimated.sql` | **Phase 4A.** `bills.reading_estimated` (boolean, null = not answered): the user's answer from the bill to "was the reading estimated?". Used by the bill investigator; column grants for insert and update; RLS unchanged |
 
 Rules:
 
@@ -290,6 +291,7 @@ revoked from `public` and `anon` and granted to `authenticated` only.
 | tariff_category_id | optional → `tariff_categories` |
 | entry_method | `manual` or `document` |
 | field_sources | jsonb object, at most 1 KB; every value is `extracted`, `corrected` or `manual` (keys are checked by the app) |
+| reading_estimated | 0021: `true` = the bill says the reading was estimated, `false` = read from the meter, `null` = not answered. Typed by the user; never decided by the app |
 
 `bill_register_readings` holds the previous/current reading per register as printed on the bill.
 `bill_line_items` holds `type` (energy, fixed charges, FPA, quarterly adjustment, taxes,

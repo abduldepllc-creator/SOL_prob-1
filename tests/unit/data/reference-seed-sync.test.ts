@@ -117,4 +117,6 @@ const FROZEN_MIGRATIONS = {
   "20261226000100_tariff_replacement_and_next_reading_dates.sql": "a97646e6d92c0c53082463a414f0014b57cf8b4b5eb0af05797371541882e751",
   "20261226000200_approved_tariffs_2026.sql": "d70439e065f7d5fb796ac85044698141d7ee2b0aa4d0052be2c1cb4856e4c602",
   "20261227000100_next_reading_date_user_start.sql": "f47e08ba0fa624e313b75ffb51120cd029f41332250763fb1bd439e6a9ac553e",
+  // Phase 4A
+  "20261228000100_bill_reading_estimated.sql": "c6b1eacaeb9066288b6266e9929d301abe2636d80e48ec640741a11bf2e168a3",
 };

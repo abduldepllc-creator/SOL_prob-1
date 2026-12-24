@@ -139,6 +139,8 @@ export function createDemoSeed(deps: SeedDependencies): MockDatabaseState {
 export const DEMO_NEW_HOME_METER_ID = "f0000000-0000-4000-8000-000000000004";
 /** Days before seeding when the Home (Demo) meter was replaced. */
 export const DEMO_REPLACEMENT_DAYS_AGO = 70;
+/** Illustrative demo price for the demo bills' energy line (rupees per unit). Demo data only, NOT a tariff rate. */
+const DEMO_PRICE_PER_UNIT = 35;
 
 const seqId = (prefix: string, n: number) => `${prefix}-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const fixed2 = (units: number) => (Math.round(units * 100) / 100).toFixed(2);
@@ -284,6 +286,7 @@ function createDemoActivity(
       // Demo late amount: a fixed illustrative difference, not a surcharge rule.
       amountAfterDueDatePaisa: payable + 150_000,
       tariffCategoryId: connection.tariffCategoryId,
+      readingEstimated: null,
       entryMethod: "manual",
       fieldSources: {},
       registers,
@@ -311,21 +314,23 @@ function createDemoActivity(
     return Math.max(0, p0.v + ((p1.v - p0.v) * (t - p0.t)) / (p1.t - p0.t));
   };
   const homeMeterOn = (day: DateKey) => (day >= replacedOn ? DEMO_NEW_HOME_METER_ID : oldHome.id);
-  // [monthsAgo, energy, fpa, taxes] — fixed demo amounts in rupees.
-  const homeBills: [number, number, number, number][] = [
-    [5, 11850, 790, 2210],
-    [4, 12930, 860, 2390],
-    [3, 12010, 815, 2280],
-    [2, 12570, 840, 2350],
-    [1, 13020, 880, 2430],
+  // [monthsAgo, fpa, taxes] — fixed demo amounts in rupees. The demo energy charge follows the demo units at a flat
+  // illustrative Rs 35 a unit (DEMO_PRICE_PER_UNIT), so the bill investigator's split reads sensibly. It is NOT a tariff.
+  const homeBills: [number, number, number][] = [
+    [5, 790, 2210],
+    [4, 860, 2390],
+    [3, 815, 2280],
+    [2, 840, 2350],
+    [1, 880, 2430],
   ];
-  homeBills.forEach(([monthsAgo, energy, fpa, taxes], i) => {
+  homeBills.forEach(([monthsAgo, fpa, taxes], i) => {
     const day = `${addMonths(toMonthKey(today), -monthsAgo)}-24`;
     const previousDay = `${addMonths(toMonthKey(today), -monthsAgo - 1)}-24`;
     const meterId = homeMeterOn(day);
     const current = Math.round(valueOn(meterId, day));
     const previous = homeMeterOn(previousDay) === meterId ? Math.round(valueOn(meterId, previousDay)) : 0;
     const units = current - previous;
+    const energy = units * DEMO_PRICE_PER_UNIT;
     const lineItems = [
       item("energy", "Energy charges (demo)", energy),
       item("fixed_charges", "Fixed charges (demo)", 200),
@@ -338,17 +343,18 @@ function createDemoActivity(
     const payable = monthsAgo === 5 ? lineItems.reduce((a, li) => a + li.amountPaisa, 0) + 25_000 : undefined;
     bill(i + 1, c.home, monthsAgo, reg(previous, current), fixed2(units), lineItems, payable);
   });
-  // Parents' house (Demo): registers read off its time-of-use readings in the same way.
-  const parentsBills: [number, number, number][] = [
-    [2, 14150, 2620],
-    [1, 14480, 2690],
+  // Parents' house (Demo): registers read off its time-of-use readings in the same way. [monthsAgo, taxes]
+  const parentsBills: [number, number][] = [
+    [2, 2620],
+    [1, 2690],
   ];
-  parentsBills.forEach(([monthsAgo, energy, taxes], i) => {
+  parentsBills.forEach(([monthsAgo, taxes], i) => {
     const day = `${addMonths(toMonthKey(today), -monthsAgo)}-24`;
     const previousDay = `${addMonths(toMonthKey(today), -monthsAgo - 1)}-24`;
     const p = [valueOn(parentsMeter.id, previousDay, "peak"), valueOn(parentsMeter.id, day, "peak")].map(Math.round);
     const o = [valueOn(parentsMeter.id, previousDay, "off_peak"), valueOn(parentsMeter.id, day, "off_peak")].map(Math.round);
     const units = p[1] - p[0] + (o[1] - o[0]);
+    const energy = units * DEMO_PRICE_PER_UNIT;
     bill(
       10 + i,
       c.parents,

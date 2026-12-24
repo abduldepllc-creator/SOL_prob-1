@@ -159,7 +159,7 @@ The app does not read the Supabase variables yet. Only `npm run db:check-remote`
    # Git Bash:
    cat supabase/.temp/project-ref
    ```
-4. List the migrations. The **Local** column shows every file in `supabase/migrations/` (20 at the end of Phase 3, more
+4. List the migrations. The **Local** column shows every file in `supabase/migrations/` (21 after Phase 4A, more
    after Phase 4); the **Remote** column should be empty on a new project:
    ```bash
    npx supabase migration list

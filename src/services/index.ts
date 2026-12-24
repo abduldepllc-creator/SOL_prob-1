@@ -12,6 +12,7 @@ import { createConnectionService } from "./connection-service";
 import { createDashboardService } from "./dashboard-service";
 import { createDocumentService } from "./document-service";
 import { createEstimateService } from "./estimate-service";
+import { createInvestigatorService } from "./investigator-service";
 import { createProfileService } from "./profile-service";
 import { createReadingService } from "./reading-service";
 import { createUsageService } from "./usage-service";
@@ -42,6 +43,7 @@ function buildServices() {
     budgets: createBudgetService({ repos, estimates }),
     bills: createBillService({ repos, protector, documents }),
     usage,
+    investigator: createInvestigatorService({ repos }),
     dashboard: createDashboardService({ repos, connections, usage }),
   };
 }
