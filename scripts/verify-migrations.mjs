@@ -96,9 +96,15 @@ const ALLOWED = {
   tariff_peak_periods: { authenticated: ["SELECT"] },
   // Phase 3 (0017). A user's own unit budgets; ended rather than deleted.
   unit_budgets: { authenticated: ["SELECT", ...cols("INSERT", "user_id", "connection_id", "units"), ...cols("UPDATE", "units", "status", "ended_at")] },
-  // Phase 3 round 5 (0018). The next reading date a user confirmed for a connection's current cycle.
+  // Phase 3 round 5 (0018). The next reading date a user confirmed for a connection's current cycle;
+  // 0020 adds the start reading the user typed (no bill).
   next_reading_dates: {
-    authenticated: ["SELECT", "DELETE", ...cols("INSERT", "connection_id", "user_id", "cycle_start", "next_reading_date"), ...cols("UPDATE", "cycle_start", "next_reading_date")],
+    authenticated: [
+      "SELECT",
+      "DELETE",
+      ...cols("INSERT", "connection_id", "user_id", "cycle_start", "next_reading_date", "start_total", "start_peak", "start_off_peak"),
+      ...cols("UPDATE", "cycle_start", "next_reading_date", "start_total", "start_peak", "start_off_peak"),
+    ],
   },
   meter_setting_corrections: {
     authenticated: ["SELECT", ...cols("INSERT", "user_id", "connection_id", "meter_id", "setting", "new_value", "reason")],
@@ -833,6 +839,19 @@ check(retired.rows[0].n === 3, "the three residential sub-categories are retired
   await asUser(A, nrd(A, a1, "2026-12-23", "2027-01-22"));
   await asUser(A, `delete from next_reading_dates where connection_id = '${a1}'`);
   check((await asUser(A, `select 1 from next_reading_dates where connection_id = '${a1}'`)).length === 0, "the owner can delete their saved date", "delete own");
+
+  // Migration 0020: the start reading a user typed is saved with the date (owner only, one shape).
+  await asUser(A, `insert into next_reading_dates (connection_id, user_id, cycle_start, next_reading_date, start_total) values ('${a1}', '${A}', '2026-12-23', '2027-01-22', 1234.50)`);
+  check((await asUser(A, `select start_total::text t from next_reading_dates where connection_id = '${a1}'`))[0]?.t === "1234.50", "migration 0020: the owner saves a typed start reading with the date", "start not saved");
+  await asUser(A, `update next_reading_dates set start_total = null, start_peak = 100, start_off_peak = 300 where connection_id = '${a1}'`);
+  check((await asUser(A, `select start_peak::text p from next_reading_dates where connection_id = '${a1}'`))[0]?.p === "100.00", "migration 0020: a time-of-use start (peak and off-peak) can be saved", "ToU start not saved");
+  await expectError("migration 0020: a total and peak readings cannot be saved together", () => asUser(A, `update next_reading_dates set start_total = 5 where connection_id = '${a1}'`), /next_reading_dates_start_values/);
+  await expectError("migration 0020: a peak reading needs an off-peak reading", () => asUser(A, `update next_reading_dates set start_off_peak = null where connection_id = '${a1}'`), /next_reading_dates_start_values/);
+  await expectError("migration 0020: a start reading cannot be negative", () => asUser(A, `update next_reading_dates set start_peak = -1 where connection_id = '${a1}'`), /next_reading_dates_start_values/);
+  check((await asUser(B, `update next_reading_dates set start_peak = 1 where connection_id = '${a1}' returning connection_id`)).length === 0, "migration 0020: another user cannot change the saved start reading", "B changed A's start");
+  check((await asUser(B, `select start_peak from next_reading_dates where connection_id = '${a1}'`)).length === 0, "migration 0020: another user cannot read the saved start reading", "B read A's start");
+  await asUser(A, billRead("2027-01-01", "2027-01-20"));
+  check((await asUser(A, `select 1 from next_reading_dates where connection_id = '${a1}'`)).length === 0, "migration 0020: a later bill still clears the saved date and start", "not cleared");
 }
 
 // Data for the account-deletion cascade below.

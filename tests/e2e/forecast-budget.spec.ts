@@ -93,6 +93,15 @@ test("forecast and unit budget: no data, too little data, a slab crossing, an ex
   await expect(v.testId("forecast-method")).toContainText("synthetic households only");
   await expect(page.getByText(/your next bill/i).filter({ visible: true })).toHaveCount(0);
 
+  // The cycle has no bill (start typed by the user): confirming the date saves it with the typed start, so the
+  // forecast works with nothing in the address, which is what the dashboard uses.
+  await v.button("Update forecast").click();
+  await expect(page).not.toHaveURL(/nextReadingDate=/);
+  await expect(v.testId("next-date-saved")).toContainText("Saved for this cycle");
+  await page.goto(`/forecast?connection=${id}`);
+  await expect(v.testId("forecast-likely")).toHaveText("210");
+  await expect(v.testId("next-date-saved")).toBeVisible();
+
   // Unit budget: already exceeded (80 units with 98 used).
   await page.goto(cycle("/budget", id));
   await v.label("Units per billing cycle").fill("80");

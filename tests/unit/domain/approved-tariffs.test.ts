@@ -145,3 +145,14 @@ describe("V3 stays draft: cycles running past 13 January 2027", () => {
     expect(outcome.coverage).toBeNull();
   });
 });
+
+describe("Karachi municipal charge (MUCT)", () => {
+  it("is listed as not included for K-Electric only, never calculated, with the cantonment note", () => {
+    const ke = estimated(input({ providerId: K_ELECTRIC }));
+    const item = ke.notIncluded.find((n) => n.code === "MUCT");
+    expect(item?.label).toBe("Karachi municipal charge (MUCT)");
+    expect(item?.reason).toMatch(/cantonment areas/);
+    expect(ke.estimates.flatMap((e) => e.lines).some((l) => /MUCT|municipal/i.test(l.label))).toBe(false);
+    expect(estimated(input({})).notIncluded.some((n) => n.code === "MUCT")).toBe(false);
+  });
+});

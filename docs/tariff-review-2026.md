@@ -348,6 +348,54 @@ mid-January 2027 and follow [tariff-update.md](tariff-update.md).
 
 ---
 
+## 0e-2. Round 6 follow-up (2026-12-24)
+
+### Lifeline FFCA in December 2026: the exact official source
+
+The owner asked for the exact official source of the December exemption, since S.R.O. 2353(I)/2026 sets one FFCA for
+all three months and names no exemption. There is one, and it is about the FFCA itself, for December only. Read again from
+the page images:
+
+- **S.R.O. 2354(I)/2026, 08-12-2026** (NEPRA gazette notification of the FCA for October 2026; the S.R.O. number is
+  handwritten). Para 4: *"Accordingly, the FFCA of Rs.2.86/kWh, as approved by the Authority shall be applicable to
+  consumers of XWDISCOs and K-Electric on the units billed during billing month of **December 2026**, as follows: … c.
+  Shall be applicable to all the consumer categories of KE and XWDISCOs, except lifeline consumers, Electric Vehicle
+  Charging Stations (EVCS) and pre-paid electricity consumers of all categories who opted for pre-paid tariff."*
+- The same words are in NEPRA's decision on the FCA for October 2026 (08-12-2026), para 31 and 31(c), page 9 of 10.
+  Both are in the PDF recorded as source DFCA10 (the notification is its page 18).
+
+**Result:** no change. December 2026: lifeline, prepaid and EV charging are exempt (source above). January and February
+2027: "not included, unconfirmed" for those groups until NEPRA's FCA decisions for November and December 2026 (billed in
+January and February) say who pays. No row was changed, so no migration was needed.
+
+### Karachi municipal charge (MUCT): recorded, not calculated
+
+Source: K-Electric FAQs, section "Municipal Utility Charges and Taxes (MUCT)", [ke.com.pk/faqs](https://ke.com.pk/faqs/),
+read 2026-12-24 (as text; the KMC resolution itself is shown there only as images and was not read). Collected by
+K-Electric as agent for the **Karachi Metropolitan Corporation (KMC)**, from the August 2024 bills. Legal basis named: KMC
+resolution no. 51 dated 11-06-2024; Sindh Local Government Act 2013 ss. 96, 100, 138; KMC (Collection of Municipal Utility
+Charges and Taxes) Rules 2022.
+
+| Residential units | Rs (as listed; the page does not state "per month") |
+|---|---|
+| Up to 50 | 0 (exempted) |
+| 51–100 | 0 |
+| 101–200 | 20 |
+| 201–300 | 40 |
+| 301–400 | 100 |
+| 401–500 | 125 |
+| 501–600 | 150 |
+| 601–700 | 175 |
+| 700 and above | 300 |
+
+Exempt: **cantonment areas**; K-Electric areas outside KMC (Hub, Uthal, Gharo); agriculture, street lights and bulk
+supply. (General: Rs 300; commercial and industrial: Rs 750 from 01-07-2025.)
+
+**App:** listed under "Not included" for K-Electric connections only, with the cantonment note. Not calculated and not
+loaded (not approved; the source is a utility FAQ, not the resolution itself).
+
+---
+
 ## 0f. Debt service surcharge (DSS): research only, not loaded (2026-12-24)
 
 **Documents found and read:**

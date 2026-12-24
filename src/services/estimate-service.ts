@@ -269,6 +269,11 @@ export function createEstimateService({ repos, now = Date.now, isProduction = ()
           };
         }
       }
+      // Saved with the confirmed next reading date (P3-10): used when the page has no date and no start of its own.
+      const saved = await repos.nextReadings.get(userId, connectionId);
+      if (!start && !request.startDate?.trim() && saved?.startValues && sameRegisters(saved.startValues, registers)) {
+        start = { date: saved.cycleStart, values: saved.startValues.map((v) => ({ ...v })), source: "user", bill: null };
+      }
       if (!start) {
         const entered = userStart(request, registers, today, meter);
         if (entered.state === "error" || entered.state === "missing") {
@@ -324,7 +329,6 @@ export function createEstimateService({ repos, now = Date.now, isProduction = ()
       // --- Next reading date (confirmed by the user) -------------------------------------
       // A date in the request (a page link) overrides the saved one without saving it.
       const suggested = [addDays(start.date, 30), addDays(latestInfo.date, 1)].sort().at(-1)!;
-      const saved = await repos.nextReadings.get(userId, connectionId);
       const savedDate = saved && saved.cycleStart === start.date ? saved.nextReadingDate : null;
       const next = request.nextReadingDate?.trim() || savedDate || undefined;
       if (!next) return ok({ ...base, state: "needs_next_date", start, usage, suggestedNextReadingDate: suggested, error: null });
@@ -356,7 +360,12 @@ export function createEstimateService({ repos, now = Date.now, isProduction = ()
       const view = await service.currentCycle(userId, connectionId, request);
       if (!view.ok) return view;
       if (view.value.state !== "estimate") return ok({ view: view.value, saved: false });
-      const savedRow = await repos.nextReadings.save(userId, connectionId, view.value.start.date, view.value.nextReadingDate);
+      // A start the user typed (no bill) is saved with the date, so the dashboard can rebuild the cycle.
+      const startValues =
+        view.value.start.source === "user"
+          ? view.value.start.values.flatMap((v) => (v.register === "total" || v.register === "peak" || v.register === "off_peak" ? [{ register: v.register, value: v.value }] : []))
+          : null;
+      const savedRow = await repos.nextReadings.save(userId, connectionId, view.value.start.date, view.value.nextReadingDate, startValues);
       if (!savedRow.ok) return savedRow;
       return ok({ view: { ...view.value, nextReadingDateSaved: true }, saved: true });
     },
@@ -556,6 +565,11 @@ function unitsFromBill(bill: BillRecord, meter: MeterRecord): EstimateInput["uni
   if (bill.unitsBilled) return { kind: "total", total: bill.unitsBilled };
   const total = consumed("total");
   return total ? { kind: "total", total: toUnits(total) } : null;
+}
+
+/** The saved start has exactly the registers this meter reads (total, or peak and off-peak). */
+function sameRegisters(values: { register: string }[], registers: MeterRegisterKind[]): boolean {
+  return values.map((v) => v.register).sort().join(",") === [...registers].sort().join(",");
 }
 
 type UserStart = { state: "missing" } | { state: "error"; message: string } | { state: "ok"; start: CycleStart };

@@ -29,6 +29,7 @@ All schema changes live in `supabase/migrations/` and are applied in filename or
 | `20261225000100_unit_budgets.sql` | `unit_budgets`: one active unit budget per connection, owner-only, **units only (no rupee column)** |
 | `20261226000100_tariff_replacement_and_next_reading_dates.sql` | `tariff_adjustments.unconfirmed_exemptions`; `tariff_versions.replaces_version_id/_code` and the replacement trigger (backdated tariffs); `next_reading_dates` (the next reading date a user confirmed, cleared by a new bill) |
 | `20261226000200_approved_tariffs_2026.sql` | **The owner-approved real rows (round 5):** 10 sources, 24 versions (CY2026-V1 and V2 for 12 providers), 314 charges, 4 adjustments (QTA Q2, QTA Q3, FFCA Dec-2026, FFCA Jan–Feb 2027), 2 tax rules. Generated from `src/data/reference/approved-tariffs.ts` and checked against it by a test. See [tariff-review-2026.md](tariff-review-2026.md) §0e. |
+| `20261227000100_next_reading_date_user_start.sql` | `next_reading_dates.start_total / start_peak / start_off_peak`: the start reading a user typed (no bill), saved with the date so the dashboard can show that cycle's forecast; check `next_reading_dates_start_values` |
 
 Rules:
 
@@ -171,6 +172,8 @@ Integrity:
 - Trigger `bills_clear_next_reading_date` (after insert, or update of `reading_date`, on `bills`; SECURITY INVOKER):
   a bill whose reading date is after the saved cycle start starts a new cycle, so the saved row is deleted.
 - The app uses a saved date only while its `cycle_start` equals the current cycle start.
+- 0020 adds `start_total`, or `start_peak` and `start_off_peak` (never both, all ≥ 0): the start reading the user
+  typed when there is no bill. Null when the cycle starts from a bill. Column grants for INSERT and UPDATE added.
 
 ### `electricity_connections`
 The supply point on the bill.

@@ -1,4 +1,4 @@
-import type { NextReadingDateRecord, NextReadingDateRepository } from "@/data/repositories/next-reading-repository";
+import type { NextReadingDateRecord, NextReadingDateRepository, SavedStartValue } from "@/data/repositories/next-reading-repository";
 import { addDays } from "@/domain/shared/time";
 import { err, ok } from "@/types/result";
 
@@ -7,6 +7,14 @@ import type { MockDatabaseState } from "./mock-database";
 
 /** Longest cycle the table accepts (check next_reading_dates_range in migration 0018). */
 const MAX_DAYS = 62;
+
+/** Mirrors check next_reading_dates_start_values (migration 0020): a total, or peak and off-peak, all ≥ 0. */
+function validStart(values: SavedStartValue[] | null): boolean {
+  if (values === null) return true;
+  if (values.some((v) => !/^\d{1,10}(\.\d{1,2})?$/.test(v.value))) return false;
+  const kinds = values.map((v) => v.register).sort().join(",");
+  return kinds === "total" || kinds === "off_peak,peak";
+}
 
 /**
  * Mirrors trigger bills_clear_next_reading_date (migration 0018): a bill whose
@@ -24,10 +32,11 @@ export function createMockNextReadingRepository(ctx: MockContext): NextReadingDa
     async get(userId, connectionId) {
       return ctx.db.read((s) => {
         const row = s.nextReadingDates.find((r) => r.connectionId === connectionId && r.userId === userId);
-        return row ? { ...row } : null;
+        return row ? { ...row, startValues: row.startValues ?? null } : null;
       });
     },
-    async save(userId, connectionId, cycleStart, nextReadingDate) {
+    async save(userId, connectionId, cycleStart, nextReadingDate, startValues = null) {
+      if (!validStart(startValues)) return err("VALIDATION", "The start reading is not valid.");
       if (!(nextReadingDate > cycleStart && nextReadingDate <= addDays(cycleStart, MAX_DAYS))) {
         return err("VALIDATION", `The next reading date must be after the cycle start and within ${MAX_DAYS} days of it.`, {
           nextReadingDate: [`Choose a date within ${MAX_DAYS} days of the cycle start.`],
@@ -40,10 +49,11 @@ export function createMockNextReadingRepository(ctx: MockContext): NextReadingDa
         if (existing) {
           existing.cycleStart = cycleStart;
           existing.nextReadingDate = nextReadingDate;
+          existing.startValues = startValues && structuredClone(startValues);
           existing.updatedAt = now;
           return ok({ ...existing });
         }
-        const record: NextReadingDateRecord = { connectionId, userId, cycleStart, nextReadingDate, createdAt: now, updatedAt: now };
+        const record: NextReadingDateRecord = { connectionId, userId, cycleStart, nextReadingDate, startValues: startValues && structuredClone(startValues), createdAt: now, updatedAt: now };
         s.nextReadingDates.push(record);
         return ok({ ...record });
       });

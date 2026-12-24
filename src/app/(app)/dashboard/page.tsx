@@ -39,11 +39,11 @@ function EstimatedBadge() {
 
 const CYCLE_STATUS: Record<CycleView["state"], string> = {
   no_meter: "No active meter on this connection.",
-  needs_start: "Add your last bill (or a start reading) to start the cycle.",
+  needs_start: "To see your forecast here, open Forecast and enter your last meter reading and the date the meter reader comes next.",
   meter_changed: "The meter was replaced this cycle: no estimate.",
   needs_reading: "Record a reading to see usage so far.",
   reading_conflict: "Your latest reading and your bill do not agree.",
-  needs_next_date: "Confirm your next reading date on the forecast screen to see the forecast here.",
+  needs_next_date: "When will the meter reader come next? Add that date on the Forecast page to see your forecast here.",
   estimate: "Estimated charges before taxes are ready.",
 };
 

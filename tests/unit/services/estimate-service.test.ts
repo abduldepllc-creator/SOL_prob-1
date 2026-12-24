@@ -177,31 +177,6 @@ describe("estimate service", () => {
     expect(after.value.estimates[0].chargesBeforeTaxesPaisa).toBe(before.value.estimates[0].chargesBeforeTaxesPaisa + 150 * 100);
     expect(after.value.estimates[0].notes.some((n) => n.startsWith("SYNTHETIC-C replaced SYNTHETIC-B: it was notified on 20 Nov 2026"))).toBe(true);
   });
-
-  it("recalculates an estimate when a backdated version replaces the one in force (SYNTHETIC)", async () => {
-    const live = syntheticTariffData();
-    const { service, connectionId, meterId } = await setup({ tariffs: live });
-    const before = await service.estimate(demo.id, request(connectionId, meterId));
-    if (!before.ok || before.value.status !== "estimated") throw new Error("expected an estimate");
-    expect(before.value.estimates[0].version.code).toBe("SYNTHETIC-B");
-
-    const { data } = replaceVersion(live, {
-      providerId: LESCO,
-      oldCode: "SYNTHETIC-B",
-      newCode: "SYNTHETIC-C",
-      effectiveFrom: "2026-11-01",
-      source: { ...live.sources[0], id: "5e000000-0000-4000-8000-0000000000c1", notificationNumber: "SYN-C", notificationDate: "2026-11-20" },
-      rates: (c) => (Number(c.energyRate) + 1).toFixed(4),
-      approvedAt: "2026-11-21T00:00:00.000Z",
-    });
-    Object.assign(live, data); // the repository now returns the replaced rows
-
-    const after = await service.estimate(demo.id, request(connectionId, meterId));
-    if (!after.ok || after.value.status !== "estimated") throw new Error("expected an estimate");
-    expect(after.value.estimates[0].version.code).toBe("SYNTHETIC-C");
-    expect(after.value.estimates[0].chargesBeforeTaxesPaisa).toBe(before.value.estimates[0].chargesBeforeTaxesPaisa + 150 * 100);
-    expect(after.value.estimates[0].notes.some((n) => n.startsWith("SYNTHETIC-C replaced SYNTHETIC-B: it was notified on 20 Nov 2026"))).toBe(true);
-  });
 });
 
 const LESCO = "b1000000-0000-4000-8000-000000000001";
@@ -234,6 +209,151 @@ describe("estimate service: current cycle", () => {
       registers: currentReading ? { total: { previousReading: "", currentReading } } : {},
       lineItems: [],
     });
+
+  describe("saved next reading date (P3-10)", () => {
+    async function ready() {
+      const ctx = await setup();
+      await billWithReading(ctx, "2026-11-24", "1000");
+      await reading(ctx, "2026-12-20T09:00:00+05:00", "1150");
+      return ctx;
+    }
+
+    it("saves a valid date for the cycle and uses it without a date in the request", async () => {
+      const ctx = await ready();
+      const saved = await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { nextReadingDate: "2026-12-24" });
+      expect(saved).toMatchObject({ ok: true, value: { saved: true, view: { state: "estimate", nextReadingDateSaved: true } } });
+      expect(await ctx.repos.nextReadings.get(demo.id, ctx.connectionId)).toMatchObject({ cycleStart: "2026-11-24", nextReadingDate: "2026-12-24", startValues: null });
+      const cycle = await ctx.service.currentCycle(demo.id, ctx.connectionId);
+      expect(cycle).toMatchObject({ ok: true, value: { state: "estimate", nextReadingDate: "2026-12-24", nextReadingDateSaved: true, billingMonth: "2026-12" } });
+      const forecast = await ctx.service.forecastCycle(demo.id, ctx.connectionId);
+      expect(forecast).toMatchObject({ ok: true, value: { cycle: { state: "estimate" }, forecast: { status: "forecast" } } });
+    });
+
+    it("does not save an invalid date, and says why", async () => {
+      const ctx = await ready();
+      const result = await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { nextReadingDate: "2026-12-10" });
+      expect(result).toMatchObject({ ok: true, value: { saved: false, view: { state: "needs_next_date", error: expect.stringMatching(/before your latest reading/) } } });
+      expect(await ctx.repos.nextReadings.get(demo.id, ctx.connectionId)).toBeNull();
+      expect(await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { nextReadingDate: "" })).toMatchObject({ ok: false, error: { code: "VALIDATION" } });
+    });
+
+    it("a date in the request overrides the saved one without saving it", async () => {
+      const ctx = await ready();
+      await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { nextReadingDate: "2026-12-24" });
+      const cycle = await ctx.service.currentCycle(demo.id, ctx.connectionId, { nextReadingDate: "2027-01-02" });
+      expect(cycle).toMatchObject({ ok: true, value: { state: "estimate", nextReadingDate: "2027-01-02", nextReadingDateSaved: false, billingMonth: "2027-01" } });
+      expect(await ctx.repos.nextReadings.get(demo.id, ctx.connectionId)).toMatchObject({ nextReadingDate: "2026-12-24" });
+    });
+
+    it("is cleared when a new bill starts a new cycle, but not by a bill on the cycle start", async () => {
+      const ctx = await ready();
+      await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { nextReadingDate: "2026-12-24" });
+      // Editing the bill that started the cycle keeps the date.
+      const [bill] = await ctx.repos.bills.list(demo.id, { connectionId: ctx.connectionId });
+      expect((await ctx.repos.bills.update(demo.id, bill.id, { ...bill, notes: "edited" } as never)).ok).toBe(true);
+      expect(await ctx.repos.nextReadings.get(demo.id, ctx.connectionId)).not.toBeNull();
+      expect((await billWithReading(ctx, "2026-12-23", "1180")).ok).toBe(true);
+      expect(await ctx.repos.nextReadings.get(demo.id, ctx.connectionId)).toBeNull();
+      expect(await ctx.service.currentCycle(demo.id, ctx.connectionId)).toMatchObject({ ok: true, value: { state: "needs_reading", start: { date: "2026-12-23" } } });
+    });
+
+    it("is ignored when the cycle start no longer matches (e.g. the bill was deleted)", async () => {
+      const ctx = await ready();
+      await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { nextReadingDate: "2026-12-24" });
+      await ctx.repos.nextReadings.save(demo.id, ctx.connectionId, "2026-11-01", "2026-12-01");
+      expect(await ctx.service.currentCycle(demo.id, ctx.connectionId)).toMatchObject({ ok: true, value: { state: "needs_next_date" } });
+    });
+
+    it("can be cleared by the owner", async () => {
+      const ctx = await ready();
+      await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { nextReadingDate: "2026-12-24" });
+      expect(await ctx.service.clearNextReadingDate(demo.id, ctx.connectionId)).toEqual({ ok: true, value: true });
+      expect(await ctx.service.currentCycle(demo.id, ctx.connectionId)).toMatchObject({ ok: true, value: { state: "needs_next_date" } });
+    });
+
+    it("treats another user's connection as not found, and never shows them the date", async () => {
+      const ctx = await ready();
+      await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { nextReadingDate: "2026-12-24" });
+      expect(await ctx.service.saveNextReadingDate(neighbour.id, ctx.connectionId, { nextReadingDate: "2026-12-24" })).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+      expect(await ctx.service.clearNextReadingDate(neighbour.id, ctx.connectionId)).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+      expect(await ctx.repos.nextReadings.get(neighbour.id, ctx.connectionId)).toBeNull();
+      expect(await ctx.repos.nextReadings.save(neighbour.id, ctx.connectionId, "2026-11-24", "2026-12-24")).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+      expect(await ctx.repos.nextReadings.get(demo.id, ctx.connectionId)).toMatchObject({ nextReadingDate: "2026-12-24" });
+    });
+
+    it("is removed with the connection", async () => {
+      const ctx = await ready();
+      await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { nextReadingDate: "2026-12-24" });
+      const deleted = await ctx.connections.remove(demo.id, ctx.connectionId);
+      expect(deleted.ok).toBe(true);
+      expect(await ctx.repos.nextReadings.get(demo.id, ctx.connectionId)).toBeNull();
+    });
+
+    describe("a cycle started from a reading the user typed (no bill)", () => {
+      const typed = { startDate: "2026-11-30", startTotal: "500" };
+      async function typedStart() {
+        const ctx = await setup();
+        await reading(ctx, "2026-12-20T09:00:00+05:00", "560");
+        return ctx;
+      }
+
+      it("saves the typed start with the date, so the cycle and forecast work with no start or date in the request (dashboard)", async () => {
+        const ctx = await typedStart();
+        const saved = await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { ...typed, nextReadingDate: "2026-12-30" });
+        expect(saved).toMatchObject({ ok: true, value: { saved: true } });
+        expect(await ctx.repos.nextReadings.get(demo.id, ctx.connectionId)).toMatchObject({
+          cycleStart: "2026-11-30",
+          nextReadingDate: "2026-12-30",
+          startValues: [{ register: "total", value: "500.00" }],
+        });
+        const cycle = await ctx.service.currentCycle(demo.id, ctx.connectionId);
+        expect(cycle).toMatchObject({
+          ok: true,
+          value: { state: "estimate", start: { source: "user", date: "2026-11-30", values: [{ value: "500.00" }] }, usage: { totalUnits: "60" }, nextReadingDate: "2026-12-30", nextReadingDateSaved: true },
+        });
+        const forecast = await ctx.service.forecastCycle(demo.id, ctx.connectionId);
+        expect(forecast).toMatchObject({ ok: true, value: { cycle: { state: "estimate" }, forecast: { status: "forecast" } } });
+      });
+
+      it("without a confirmed date, nothing is saved and the dashboard asks for the start and the date", async () => {
+        const ctx = await typedStart();
+        expect(await ctx.service.currentCycle(demo.id, ctx.connectionId, typed)).toMatchObject({ ok: true, value: { state: "needs_next_date" } });
+        expect(await ctx.repos.nextReadings.get(demo.id, ctx.connectionId)).toBeNull();
+        expect(await ctx.service.currentCycle(demo.id, ctx.connectionId)).toMatchObject({ ok: true, value: { state: "needs_start", reason: "no_bill" } });
+      });
+
+      it("a start in the request still overrides the saved one", async () => {
+        const ctx = await typedStart();
+        await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { ...typed, nextReadingDate: "2026-12-30" });
+        const other = await ctx.service.currentCycle(demo.id, ctx.connectionId, { startDate: "2026-12-01", startTotal: "510" });
+        expect(other).toMatchObject({ ok: true, value: { state: "needs_next_date", start: { date: "2026-12-01", values: [{ value: "510.00" }] } } });
+      });
+
+      it("a bill after the typed start begins a new cycle and clears the saved start and date", async () => {
+        const ctx = await typedStart();
+        await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { ...typed, nextReadingDate: "2026-12-30" });
+        expect((await billWithReading(ctx, "2026-12-22", "570")).ok).toBe(true);
+        expect(await ctx.repos.nextReadings.get(demo.id, ctx.connectionId)).toBeNull();
+        expect(await ctx.service.currentCycle(demo.id, ctx.connectionId)).toMatchObject({ ok: true, value: { state: "needs_reading", start: { source: "bill", date: "2026-12-22" } } });
+      });
+
+      it("another user never sees or uses the saved start", async () => {
+        const ctx = await typedStart();
+        await ctx.service.saveNextReadingDate(demo.id, ctx.connectionId, { ...typed, nextReadingDate: "2026-12-30" });
+        expect(await ctx.service.currentCycle(neighbour.id, ctx.connectionId)).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+        expect(await ctx.repos.nextReadings.get(neighbour.id, ctx.connectionId)).toBeNull();
+      });
+
+      it("the mock refuses a malformed saved start, as the database check does", async () => {
+        const ctx = await typedStart();
+        const bad = await ctx.repos.nextReadings.save(demo.id, ctx.connectionId, "2026-11-30", "2026-12-30", [
+          { register: "total", value: "1" },
+          { register: "peak", value: "1" },
+        ]);
+        expect(bad).toMatchObject({ ok: false, error: { code: "VALIDATION" } });
+      });
+    });
+  });
 
   it("asks for a start when there is no bill, and validates what the user enters", async () => {
     const ctx = await setup();

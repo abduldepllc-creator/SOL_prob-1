@@ -213,6 +213,23 @@ const ALWAYS_LISTED: NotIncludedItem[] = [
   { code: "ARREARS_AND_OTHER", label: "Arrears, late payment surcharge and other charges", reason: "Not included: they depend on your account." },
 ];
 
+/**
+ * Items listed only for one provider. Karachi's municipal charge (MUCT) is
+ * collected on K-Electric bills for KMC; its amount is not calculated (rates
+ * not approved; source: K-Electric FAQs, recorded in docs/tariff-review-2026.md).
+ */
+const K_ELECTRIC_PROVIDER_ID = "b1000000-0000-4000-8000-000000000002";
+const PROVIDER_LISTED: Record<string, NotIncludedItem[]> = {
+  [K_ELECTRIC_PROVIDER_ID]: [
+    {
+      code: "MUCT",
+      label: "Karachi municipal charge (MUCT)",
+      reason:
+        "Not included: a monthly charge collected for the Karachi Metropolitan Corporation, set by units used. Homes in cantonment areas (and outside KMC, e.g. Hub, Uthal, Gharo) do not pay it.",
+    },
+  ],
+};
+
 const ADJUSTMENT_LABELS: Record<TariffAdjustmentKind, string> = {
   fuel_charges_adjustment: "Fuel charges adjustment",
   quarterly_adjustment: "Quarterly tariff adjustment",
@@ -826,7 +843,7 @@ export function slabLimits(
 }
 
 function notIncludedFor(data: TariffData, input: EstimateInput): NotIncludedItem[] {
-  const items = new Map(ALWAYS_LISTED.map((i) => [i.code, { ...i }]));
+  const items = new Map([...ALWAYS_LISTED, ...(PROVIDER_LISTED[input.providerId] ?? [])].map((i) => [i.code, { ...i }]));
   for (const rule of data.taxRules.filter((t) => taxRuleInForce(t, input.billingMonth))) {
     const excluded = rule.excludedProviders.find((e) => e.providerId === input.providerId);
     if (rule.treatment === "estimate" && !excluded) items.delete(rule.code);
