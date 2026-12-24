@@ -23,6 +23,10 @@ under every figure in rupees.
    For whole-slab tariffs the warning says all the cycle's units are charged at the next slab's rate. At most two notes
    are shown.
 
+4. **Dashboard.** Once the user confirms the next reading date (on the estimate, forecast or budget page), it is saved for
+   the cycle, and the dashboard card shows the likely units with the low–high range, and the likely figure's estimated
+   charges before taxes when one approved tariff covers the whole cycle. A new bill starts a new cycle and clears it.
+
 Code: `src/domain/forecast/forecast.ts`, `src/domain/forecast/warnings.ts`, `EstimateService.forecastCycle` in
 `src/services/estimate-service.ts`, page `src/app/(app)/forecast/page.tsx`.
 

@@ -1,6 +1,14 @@
 # Tariff data review: residential, 2026 (Phase 3, Step 2)
 
-**Status: DRAFT. Nothing in this document is verified until the owner approves it.**
+**Status (round 5, 2026-12-24): PARTLY APPROVED AND LOADED.** The owner approved V1 and V2 (all residential rows),
+FFCA 2.86, QTA 1.1948 and QTA 0.5194 "on the condition that each row is verified in the official document", plus the
+18% sales tax line (not for TESCO) and the income tax s.235 note. Each loaded row was re-read by the agent from the page
+image; rows that could not be read exactly were **not loaded**. The record is in §0e. This approval replaces the empty
+"Checked by owner" column: for the rows listed in §0e as loaded, read it as **"approved by owner via prompt, verified by
+agent", 2026-12-24**. Everything else in this document (V3, DSS, electricity duty, PTV fee, further tax, peak hours,
+minimum charges) is still draft and not loaded.
+
+Earlier status lines, kept for history:
 **Step 2 review (2026-12-24): approved to continue; real rates NOT approved.** The owner's decisions are in §0,
 the extra research pass (Part A) in §0b.
 **Round 3 (2026-12-24): OWNER RATE CHECK NOT DONE.** Step 3 (loading real rates) was skipped. The Step 1 answers are in
@@ -269,6 +277,106 @@ tests stay skipped. The app still runs on synthetic rates.
 ### 6. Forecast and unit budget (Steps 3 and 4)
 
 Built. The method, the minimum data and the backtest are in [forecast.md](forecast.md). Units only: rupee budgets stay off.
+
+---
+
+## 0e. Round 5: owner approval, verification and loading (2026-12-24)
+
+**Approval (owner, via prompt):** V1 and V2, all residential rows; FFCA 2.86 and QTA 1.1948 (billed Dec-2026 to Feb-2027);
+QTA 0.5194 (billed Sep to Nov 2026); on the condition that each row is verified in the official document. In answer to
+questions in the same round: sales tax 18% (no line for TESCO) and the income tax s.235 note — **approved**. Not approved:
+V3, DSS, electricity duty, PTV fee, further tax.
+
+**Recorded as:** `approved_by = "approved by owner via prompt, verified by agent"`, `approved_at = 2026-12-24`, on every
+loaded version, adjustment and tax rule, each with its own source (title, URL, number, date, checked 2026-12-24).
+
+**Loaded:** migration `20261226000200_approved_tariffs_2026.sql` (generated from `src/data/reference/approved-tariffs.ts`
+and checked against it by a test). The engine changes, the replacement procedure and the saved next reading date are in
+migration `20261226000100_tariff_replacement_and_next_reading_dates.sql`.
+
+### What was verified, page by page (read from the rendered page image)
+
+| Rows | Document and page | Result | Loaded? |
+|---|---|---|---|
+| V1, K-Electric, 12 non-ToU rows + ToU (peak 46.85, off-peak 40.53, fixed Rs 1,000/month) | D0112 (NEPRA decision 12-01-2026) Annex-C p19; S.R.O. 52(I)/2026 Annex-C p21 | both clear and identical | **yes** |
+| V1, 11 XWDISCOs, 12 non-ToU rows | D1102 (NEPRA decision 11-02-2026) p8, "Before/After" table, "Before" column (the V1 rates) | clear | **yes** |
+| V1, 11 XWDISCOs, ToU fixed charge Rs 1,000/month | D1102 p8 | clear | — (rows not loaded, see next line) |
+| V1, 11 XWDISCOs, ToU peak and off-peak rates | Annex-A-1 in D0112 p14 and in all 11 XWDISCO S.R.O.s (41–51, p16): 13 copies | **unreadable in every copy** (peak reads as 46.86 or 46.88, off-peak as 40.63 or 40.53) | **no**: V1 ToU for XWDISCOs is refused ("tariff incomplete") |
+| V1 start date 01-01-2026, uniform across the country | D0112 paras 8, 11(d), 27 | clear | yes |
+| V2, all 12 providers, 12 non-ToU rows + ToU (peak 46.85, off-peak 34.53, fixed Rs 675/kW on the higher of 50% of sanctioned load and MDI) | D1102 para 10 p5 ("GoP Applicable Uniform" table), notes 1–2; paras 21–22; D1102 Annex-C p19; S.R.O. 279(I)/2026 Annex-C p20 | readable, all copies identical | **yes** |
+| Minimum monthly charge (Rs 75 single phase / Rs 150 three phase) | D0112 p14 and S.R.O. 279 p15 footnotes | **blurred** ("75" could be "76"); KE Annex-C has none | **no**: null; estimates list it as "not included" where it would apply |
+| FFCA 2.86, billed Dec-2026 to Feb-2027 | S.R.O. 2353(I)/2026 p14 para 33(i) | clear | **yes**, as two rows (see exemptions) |
+| FFCA exemptions | S.R.O. 2353 names **none**. DFCA10 (NEPRA FCA decision for October 2026, 08-12-2026) para 31(c) and its notification para 4(c): the FFCA **for the December 2026 billing month** applies to all consumers "except lifeline consumers, Electric Vehicle Charging Stations (EVCS) and pre-paid electricity consumers"; para 31(d): applies to the incremental package | clear | Dec-2026: exempt lifeline, prepaid, EV charging. **Jan–Feb 2027: unconfirmed** for those groups (the FCA decisions for those months are not issued yet) |
+| QTA 1.1948, billed Dec-2026 to Feb-2027 | S.R.O. 2356(I)/2026 p1 paras 2–3 | clear; exempt lifeline, incremental package, prepaid; KE included | **yes** |
+| QTA 0.5194, billed Sep to Nov 2026 | S.R.O. 1501(I)/2026 p1 paras 2–3 | clear; same exemptions; KE included | **yes** |
+| Sales tax 18% | Sales Tax Act s.3(1) "[eighteen] per cent"; footnote 142 (Finance (Supplementary) Act, 2023) | clear | **yes**, from 2026-01-01, not for TESCO |
+| Income tax s.235 note | ITO First Schedule Part IV: 0% below Rs 25,000; 7.5% at Rs 25,000 or more | clear (text as amended to 30-06-2026) | **yes**, as a note only, from 2026-07-01 |
+
+### Not loaded (and what the app does instead)
+
+| Item | Why | App behaviour |
+|---|---|---|
+| V1 ToU energy rates, 11 XWDISCOs | Annex-A-1 cells unreadable in all 13 copies | No estimate for a ToU period under V1 at an XWDISCO ("tariff incomplete"). K-Electric V1 ToU works. |
+| Minimum monthly charges (all versions) | Footnote blurred | Listed as "not included" where it would apply (no fixed charge applies, e.g. lifeline). |
+| V3 (Annex-B-1, from about 13-01-2027) | Not approved; copies blurred | XWDISCO cycles past 13-01-2027 show the partial-coverage message (tested). K-Electric's V2 has no end date. |
+| DSS, electricity duty, PTV fee, further tax | Not approved | Listed as "not included, unconfirmed". Rupee budgets stay off. |
+| Peak hours | Not in the approved list | Not shown on the Tariffs page. |
+
+### Worked examples
+
+All seven worked-example tests run on the loaded rows and pass with the totals in §7, unchanged. One example ("B under V1")
+first failed: its reading period (24 Dec 2025 – 24 Jan 2026) started before V1, so 8 days were not covered and the result
+was 10,013.54, not 13,496.50. **Owner decision:** change only its period to 1–31 January 2026 (total unchanged, now
+passes), and add a separate test showing the December-start period gives 10,013.54 with the 8 days listed as not
+included.
+
+### Behaviour changes that came with the real rows
+
+- **Minimum charge:** now applies to every non-ToU class where no fixed charge applies (lifeline included, as the rule is
+  worded). Because no amount is verified, it is listed as "not included" instead of refusing the estimate.
+- **Unconfirmed exemptions:** an adjustment can name groups for which no official source settles whether they pay. Those
+  connections are not charged it, and the estimate lists it as "not included" with the reason.
+- **Local development:** the mock adapter now serves these approved rows by default (`MOCK_TARIFF_DATA=approved`); unit
+  tests pin the synthetic rows.
+
+### NEPRA check for newer notices (once, 2026-12-24)
+
+NEPRA's notification folders refused automated access (HTTP 403); the 2027 XWDISCO folder does not exist (404). Search
+results (news, not used as sources) report the CY2027 rebasing hearing and DISCO requests, but **no notified CY2027 tariff**
+was found. Nothing was loaded from this check. A person should look at NEPRA's notifications page in a browser in
+mid-January 2027 and follow [tariff-update.md](tariff-update.md).
+
+---
+
+## 0f. Debt service surcharge (DSS): research only, not loaded (2026-12-24)
+
+**Documents found and read:**
+
+| Document | Status | What it says |
+|---|---|---|
+| NEPRA decision on the Federal Government's motion (XWDISCOs and K-Electric), 06-03-2023, [PDF](https://nepra.org.pk/tariff/Tariff/Ex-WAPDA%20DISCOS/2023/TRF-100%20XWDISCOS%20&%20KE%20REVIEW%20FILED%20BY%20FEDERAL%20GOVT.%2006-03-2023%204258-76.PDF) | **read from the page image** (p8, "Additional Surcharge for PHL Markup") | Applicable w.e.f. 01-03-2023, "shown as a separate head" in bills. XWDISCOs, Rs/kWh, total: **Lifeline: none. Protected (0–200): 0.43** (Mar–Jun 2023, Jul–Oct 2023 and Nov 2023–Jun 2024). Non-protected 0–200 and 201–300: 0.43 to Oct 2023, then 1.43. **Non-protected >300 and ToU: 3.82** (Mar–Jun 2023), then 1.43. K-Electric: same pattern (protected 0.43 throughout; >300 & ToU 3.82, then 1.43). The 0.43 is the pre-existing "Financing Cost surcharge" (p4); the rest is the additional PHL surcharge. |
+| S.R.O. 408(I)/2023 | **not found in an official copy.** NEPRA's folders refuse automated access; no gazette copy found | — |
+| K-Electric FAQs, [ke.com.pk/faqs](https://ke.com.pk/faqs/) | read (most of the page; the per-category rate schedule is an **image** and was not read) | "Government has applied Additional Surcharge (PHL) on electricity bills across Pakistan" under S.R.O. 293(I)/2023 and S.R.O. 408(I)/2023, "across all categories, except residential life-line consumers"; "Per the S.R.O 408(I)/2023 government has not identified an end date". A search snippet of the same page says Rs 3.23/kWh from 01-07-2023 replaced Rs 3.82; that sentence was not in the part read directly. |
+
+**The 0.43 / 3.23 conflict.** 0.43 is the rate the March 2023 decision sets for **protected** consumers (the old Financing
+Cost surcharge, which they kept paying while the additional PHL surcharge was not charged to them). 3.23 is the figure
+reported for the period from July 2023 under S.R.O. 408, which replaced the 3.82 / 1.43 schedule. Whether S.R.O. 408 kept
+0.43 for protected consumers or charges them 3.23 **cannot be settled without the S.R.O. itself** (or KE's schedule image).
+
+**Answer to the four questions:**
+
+| Group | Rate | Confidence |
+|---|---|---|
+| Lifeline | not charged | consistent in the March 2023 decision and the KE FAQ |
+| Protected | 0.43 (March 2023 decision); under S.R.O. 408: **unknown (0.43 or 3.23)** | not confirmed |
+| Unprotected | 3.23 reported from July 2023 under S.R.O. 408 | not confirmed from an official copy |
+| ToU | 3.23 reported (grouped with ">300" in 2023) | not confirmed |
+| Still in force? | KE FAQ: no end date in S.R.O. 408. Not confirmed by a 2026 official notice; also unknown whether the CY2026 GoP rates (V1/V2) include it or it is still a separate bill line | not confirmed |
+
+**Recommendation: do not approve the DSS yet.** Approve it only after the owner (or anyone in a browser) downloads
+S.R.O. 408(I)/2023 from NEPRA's notifications page (July 2023) or the Gazette, and the agent reads each category's rate
+from it, plus one 2026 official document showing it is still a separate bill line. Then load it as an adjustment with
+per-category rates (lifeline exempt). Until then it stays "not included, unconfirmed".
 
 ---
 
@@ -634,17 +742,29 @@ Not built (by instruction): ATL flag, forecast, budget.
 
 ## 10. Questions for the owner (open)
 
-1. **Approve the rates** in §3, row by row ("Checked by owner"), and the adjustments in §5. Nothing is loaded until then.
+1. ~~Approve the rates~~: approved in round 5 (§0e). Not loaded because unreadable: V1 XWDISCO ToU energy rates, minimum charges.
 2. ~~Long periods~~: decided (round 3). Billing-month days, with a note when the 30-day method differs.
 3. ~~Peak hours~~: decided (round 3). Display only, as sourced. S.R.O. 52 has no hours; KE's come from KE's page (§0c item 5).
-4. **Electricity duty, PTV fee, DSS, further tax**: the official sources found are undated or contradictory (§0b). Rupee budgets stay off until each is confirmed as charged or not.
+4. **Electricity duty, PTV fee, DSS, further tax**: not approved. The official sources found are undated or contradictory (§0b). DSS research and a recommendation are in §0f. Rupee budgets stay off until each is confirmed as charged or not.
+8. **FFCA for lifeline, prepaid and EV charging in January–February 2027**: S.R.O. 2353 names no exempt group; NEPRA's FCA decisions for those months are not issued yet. Shown as "not included, unconfirmed" for those groups (§0e).
 5. **TESCO sales tax**: the Finance Act 2026 does **not** extend serial 154 (§0c item 6). Other instruments were not checked. Keep "no sales tax line", or add one from 01-07-2026?
 6. **V3 (Annex-B-1)**: stays draft. Neither official copy found is clear enough to check its rows (§0d item 4). A clean copy is needed before its rows (§3e) and its start (13-01-2027, uncertain until 01-02-2027) can be approved, separately from V2. CY2027 rebasing: no notification yet.
-7. **Missing charges from the user's own bills** (§11): approve the approach, or not, before anything is built.
+7. ~~Missing charges from the user's own bills~~ (§11): **not approved to build** (round 5). Review comments recorded in §11.
 
 Answered in the Step 2 review: V2 start date, the two inferences, GST display, ToU estimates, earlier adjustments, seed versus migration (providers are now delivered by migration 0014; tariffs will be too).
 
 ## 11. Proposal (not built): estimating the missing charges from the user's own saved bills
+
+**Round 5 (2026-12-24): NOT APPROVED TO BUILD. Recorded only.** Owner's review comments, to apply if it is ever built:
+
+1. **Separate per-unit surcharges from flat fees.** A per-unit surcharge (e.g. DSS) grows with units; a flat fee (e.g. PTV
+   fee) does not. They must be measured and projected separately, not lumped into one share of the base.
+2. **Treat tariff versions with identical rates as the same.** The "same tariff version" rule must not throw away bills
+   just because a version was re-notified (e.g. a replacement copy such as `CY2026-V2.1`) with the same rates.
+3. **Record why each bill was excluded** (other tax year, reconciliation warning, unreviewed OCR value, net-metered,
+   negative adjustment, …), so the user can see which bills were used and why the others were not.
+4. **Test on real bills by hand, outside the repository.** Real bills are never committed; the check is done manually
+   with the owner's own bills, and only the conclusions are recorded.
 
 **Problem.** Rupee budgets are off because electricity duty, PTV fee, DSS and further tax are unconfirmed, and income tax
 depends on the full bill. The user's saved bills already show what was actually charged.

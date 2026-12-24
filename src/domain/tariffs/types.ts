@@ -80,6 +80,14 @@ export interface TariffVersion extends Reviewed {
    * are also estimated under the version that ended on effectiveFrom.
    */
   effectiveFromUncertainUntil: DateKey | null;
+  /**
+   * Set when this version replaced an earlier approved version that was
+   * withdrawn (e.g. a tariff notified mid-January that applies from
+   * 1 January). The code is kept here because users cannot read withdrawn
+   * rows. Estimates covering these dates show a short note.
+   */
+  replacesVersionId: string | null;
+  replacesVersionCode: string | null;
   /** Rs per month where no fixed charge applies; null = unavailable. */
   minimumChargeSinglePhase: string | null;
   minimumChargeThreePhase: string | null;
@@ -112,6 +120,12 @@ export interface TariffAdjustment extends Reviewed {
   billingMonthFrom: MonthKey;
   billingMonthTo: MonthKey;
   exemptions: TariffAdjustmentExemption[];
+  /**
+   * Groups for which no official source settles whether the adjustment
+   * applies. For them it is listed as "not included, unconfirmed": never
+   * charged and never shown as zero.
+   */
+  unconfirmedExemptions: TariffAdjustmentExemption[];
   providerIds: string[];
 }
 

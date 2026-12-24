@@ -3,8 +3,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { chooseOption, NEIGHBOUR, signIn } from "./helpers";
 
 /**
- * Forecast and unit budget. SYNTHETIC rates only (mock adapter). Fixed past
- * dates, so the figures do not depend on the day the tests run. Desktop and
+ * Forecast and unit budget, with the owner-approved real rates the mock
+ * adapter serves by default (LESCO CY2026-V2, FFCA-2026-12, QTA-Q3-CY2026 for
+ * the December 2026 billing month). Fixed past dates, so the figures do not
+ * depend on the day the tests run. Desktop and
  * mobile share one in-memory server, so each project creates its own
  * connection.
  */
@@ -63,8 +65,8 @@ test("forecast and unit budget: no data, too little data, a slab crossing, an ex
 
   // No reading in the cycle: no forecast, and the reading that is needed.
   await page.goto(cycle("/forecast", id));
-  await expect(v.testId("synthetic-rates-banner")).toBeVisible();
   await expect(v.testId("forecast-insufficient")).toHaveAttribute("data-reason", "no_reading");
+  await expect(page.getByTestId("synthetic-rates-banner")).toHaveCount(0);
   await expect(v.testId("forecast-reading-needed")).toHaveText("on or after 1 Dec 2026");
 
   // Three days measured, no earlier usage: still too little data.
@@ -84,9 +86,9 @@ test("forecast and unit budget: no data, too little data, a slab crossing, an ex
   await expect(v.testId("forecast-warnings")).toContainText("The next slab starts above 200 units");
   const charges = v.testId("forecast-charges");
   await expect(charges).toContainText("Estimated charges before taxes");
-  await expect(charges.getByTestId("forecast-charge-low")).toContainText("Rs 1,291.00");
-  await expect(charges.getByTestId("forecast-charge-likely")).toContainText("Rs 1,755.00");
-  await expect(charges.getByTestId("forecast-charge-high")).toContainText("Rs 2,025.00");
+  await expect(charges.getByTestId("forecast-charge-low")).toContainText("Rs 6,335.88");
+  await expect(charges.getByTestId("forecast-charge-likely")).toContainText("Rs 8,502.51");
+  await expect(charges.getByTestId("forecast-charge-high")).toContainText("Rs 9,840.08");
   await expect(v.testId("not-included")).toContainText("Electricity duty");
   await expect(v.testId("forecast-method")).toContainText("synthetic households only");
   await expect(page.getByText(/your next bill/i).filter({ visible: true })).toHaveCount(0);

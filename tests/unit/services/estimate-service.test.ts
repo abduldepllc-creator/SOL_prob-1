@@ -9,6 +9,7 @@ import { createConnectionService } from "@/services/connection-service";
 import { createDocumentService } from "@/services/document-service";
 import { createEstimateService } from "@/services/estimate-service";
 
+import { replaceVersion } from "../../support/tariff-replacement";
 import { createTestContext } from "../../support/test-repositories";
 
 // SYNTHETIC tariff data only (mock adapter). No real rate appears here.
@@ -150,6 +151,56 @@ describe("estimate service", () => {
     expect(await service.estimate(demo.id, request(connectionId, meterId))).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
     expect(await service.currentCycle(demo.id, connectionId)).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
     expect(await service.tariffOverview(demo.id, [LESCO])).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
+  });
+
+  it("recalculates an estimate when a backdated version replaces the one in force (SYNTHETIC)", async () => {
+    const live = syntheticTariffData();
+    const { service, connectionId, meterId } = await setup({ tariffs: live });
+    const before = await service.estimate(demo.id, request(connectionId, meterId));
+    if (!before.ok || before.value.status !== "estimated") throw new Error("expected an estimate");
+    expect(before.value.estimates[0].version.code).toBe("SYNTHETIC-B");
+
+    const { data } = replaceVersion(live, {
+      providerId: LESCO,
+      oldCode: "SYNTHETIC-B",
+      newCode: "SYNTHETIC-C",
+      effectiveFrom: "2026-11-01",
+      source: { ...live.sources[0], id: "5e000000-0000-4000-8000-0000000000c1", notificationNumber: "SYN-C", notificationDate: "2026-11-20" },
+      rates: (c) => (Number(c.energyRate) + 1).toFixed(4),
+      approvedAt: "2026-11-21T00:00:00.000Z",
+    });
+    Object.assign(live, data); // the repository now returns the replaced rows
+
+    const after = await service.estimate(demo.id, request(connectionId, meterId));
+    if (!after.ok || after.value.status !== "estimated") throw new Error("expected an estimate");
+    expect(after.value.estimates[0].version.code).toBe("SYNTHETIC-C");
+    expect(after.value.estimates[0].chargesBeforeTaxesPaisa).toBe(before.value.estimates[0].chargesBeforeTaxesPaisa + 150 * 100);
+    expect(after.value.estimates[0].notes.some((n) => n.startsWith("SYNTHETIC-C replaced SYNTHETIC-B: it was notified on 20 Nov 2026"))).toBe(true);
+  });
+
+  it("recalculates an estimate when a backdated version replaces the one in force (SYNTHETIC)", async () => {
+    const live = syntheticTariffData();
+    const { service, connectionId, meterId } = await setup({ tariffs: live });
+    const before = await service.estimate(demo.id, request(connectionId, meterId));
+    if (!before.ok || before.value.status !== "estimated") throw new Error("expected an estimate");
+    expect(before.value.estimates[0].version.code).toBe("SYNTHETIC-B");
+
+    const { data } = replaceVersion(live, {
+      providerId: LESCO,
+      oldCode: "SYNTHETIC-B",
+      newCode: "SYNTHETIC-C",
+      effectiveFrom: "2026-11-01",
+      source: { ...live.sources[0], id: "5e000000-0000-4000-8000-0000000000c1", notificationNumber: "SYN-C", notificationDate: "2026-11-20" },
+      rates: (c) => (Number(c.energyRate) + 1).toFixed(4),
+      approvedAt: "2026-11-21T00:00:00.000Z",
+    });
+    Object.assign(live, data); // the repository now returns the replaced rows
+
+    const after = await service.estimate(demo.id, request(connectionId, meterId));
+    if (!after.ok || after.value.status !== "estimated") throw new Error("expected an estimate");
+    expect(after.value.estimates[0].version.code).toBe("SYNTHETIC-C");
+    expect(after.value.estimates[0].chargesBeforeTaxesPaisa).toBe(before.value.estimates[0].chargesBeforeTaxesPaisa + 150 * 100);
+    expect(after.value.estimates[0].notes.some((n) => n.startsWith("SYNTHETIC-C replaced SYNTHETIC-B: it was notified on 20 Nov 2026"))).toBe(true);
   });
 });
 

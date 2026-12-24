@@ -27,6 +27,8 @@ All schema changes live in `supabase/migrations/` and are applied in filename or
 | `20261224000300_tariff_reference.sql` | Tariff reference tables (**structure only, no rates**): `tariff_sources`, `tariff_versions`, `tariff_charges`, `tariff_adjustments`, `tariff_adjustment_providers`, `tax_rules`, `tax_rule_provider_exclusions`; approved-only RLS; freeze triggers |
 | `20261224000400_tariff_uncertain_start_and_peak_periods.sql` | `tariff_versions.effective_from_uncertain_until` (a start date that is not stated); `tariff_peak_periods` (display-only peak hours, approved-only RLS, frozen with the version); `tariff_sources_not_synthetic` (refuses the app's synthetic test sources). **No rates, no hours.** |
 | `20261225000100_unit_budgets.sql` | `unit_budgets`: one active unit budget per connection, owner-only, **units only (no rupee column)** |
+| `20261226000100_tariff_replacement_and_next_reading_dates.sql` | `tariff_adjustments.unconfirmed_exemptions`; `tariff_versions.replaces_version_id/_code` and the replacement trigger (backdated tariffs); `next_reading_dates` (the next reading date a user confirmed, cleared by a new bill) |
+| `20261226000200_approved_tariffs_2026.sql` | **The owner-approved real rows (round 5):** 10 sources, 24 versions (CY2026-V1 and V2 for 12 providers), 314 charges, 4 adjustments (QTA Q2, QTA Q3, FFCA Dec-2026, FFCA Jan–Feb 2027), 2 tax rules. Generated from `src/data/reference/approved-tariffs.ts` and checked against it by a test. See [tariff-review-2026.md](tariff-review-2026.md) §0e. |
 
 Rules:
 
@@ -148,6 +150,27 @@ Integrity:
 - Trigger `unit_budgets_freeze_ended`: an ended budget cannot be changed. Removing a budget ends it.
 - RLS enabled and default access revoked in the same file. Grants: SELECT; INSERT (`user_id`,
   `connection_id`, `units`); UPDATE (`units`, `status`, `ended_at`); no DELETE. Owner-only policies.
+
+### Backdated replacement, unconfirmed exemptions (0018)
+- `tariff_adjustments.unconfirmed_exemptions`: groups for which no official source settles whether they pay the
+  adjustment. The app charges them nothing and lists the adjustment as "not included". Check
+  `tariff_adjustments_exemptions_disjoint`: a group cannot be both exempt and unconfirmed.
+- `tariff_versions.replaces_version_id` (FK, on delete restrict) and `replaces_version_code` (both or neither, never
+  itself). Trigger `tariff_versions_check_replacement`: same provider and category, the code matches, and a
+  replacement cannot be approved while the replaced version is still approved.
+- Procedure for a tariff notified late that applies from an earlier date (one transaction): insert the new rows as
+  draft (a shortened copy of the old version, and the new version), withdraw the old version, approve the new rows.
+  Approved rows stay frozen: the old version only changes status. Steps: [tariff-update.md](tariff-update.md).
+
+### `next_reading_dates` (0018)
+- One row per connection: `connection_id` (PK), `user_id`, `cycle_start`, `next_reading_date`, timestamps. Check
+  `next_reading_dates_range`: after the cycle start and at most 62 days after it.
+- Composite FK `(connection_id, user_id)` → `electricity_connections (id, user_id)`, on delete cascade.
+- RLS enabled and default access revoked in the same file. Grants: SELECT, DELETE; INSERT (`connection_id`,
+  `user_id`, `cycle_start`, `next_reading_date`); UPDATE (`cycle_start`, `next_reading_date`). Owner-only policies.
+- Trigger `bills_clear_next_reading_date` (after insert, or update of `reading_date`, on `bills`; SECURITY INVOKER):
+  a bill whose reading date is after the saved cycle start starts a new cycle, so the saved row is deleted.
+- The app uses a saved date only while its `cycle_start` equals the current cycle start.
 
 ### `electricity_connections`
 The supply point on the bill.
@@ -322,13 +345,14 @@ ownership. Signed URLs are not used.
 | documents | — | SELECT / INSERT / DELETE own; UPDATE `bill_id`, `reading_id` only (attach once) |
 | ocr_extractions | — | SELECT / INSERT own |
 | unit_budgets | — | SELECT own; INSERT own (`user_id`, `connection_id`, `units`); UPDATE `units`, `status`, `ended_at`; no DELETE |
+| next_reading_dates | — | SELECT / DELETE own; INSERT own (listed columns); UPDATE `cycle_start`, `next_reading_date` |
 | function `replace_meter` | — | EXECUTE (SECURITY INVOKER) |
 | storage.objects in `bijliwise-documents` | — | SELECT / DELETE objects in their own folder; no INSERT/UPDATE |
 
 - Policies use `(select auth.uid())`, so the function is evaluated once per statement.
 - `service_role` (server-only) bypasses RLS and is reserved for admin tasks such as account deletion.
 - Deleting an `auth.users` row cascades to the profile, all connections, meters, readings, corrections,
-  bills, document rows and unit budgets. Stored files are removed by the app (see Storage).
+  bills, document rows, unit budgets and saved next reading dates. Stored files are removed by the app (see Storage).
 - Clients can still write connection rows directly. Moving those writes behind the server or an
   RPC is scheduled for Phase 5 (see [known-issues.md](known-issues.md)).
 
@@ -390,7 +414,8 @@ See [setup.md](setup.md#3-supabase-database-optional-in-phases-14).
 | Owner-change triggers | Patches can never change `id`, `userId` or `createdAt`. |
 | Connection + first meter in one transaction | `connections.create` writes both in one mock transaction. |
 | One active meter | Edits correct the active meter in place; no second active meter is created. |
-| Meter cascade | Deleting a connection deletes its meters, readings, corrections, bills, documents (and then their files) and unit budgets. |
+| Meter cascade | Deleting a connection deletes its meters, readings, corrections, bills, documents (and then their files), unit budgets and the saved next reading date. |
+| `next_reading_dates`, `bills_clear_next_reading_date` | `mock-next-reading-repository.ts` (same range check, owner only); the mock bill repository clears the row on create and update exactly as the trigger does. Removed with the connection. |
 | `unit_budgets_one_active_per_connection`, frozen ended budgets | `mock-budget-repository.ts`: `setActive` updates the active budget or creates one; `endActive` ends it. Another user's connection returns `NOT_FOUND`. |
 | Append-only readings, duplicate times, settings lock, one bill per month | Same checks in `mock-reading-repository.ts` / `mock-bill-repository.ts`, with the same error codes the services map from SQL. |
 | `replace_meter` | One mock transaction: closing reading, old meter removed, new meter, opening reading. |
@@ -417,7 +442,7 @@ Storage and failure behaviour:
   overwritten or re-seeded**. Startup fails with instructions. Phase 2 raised the mock schema
   version to 3 (new collections for readings, bills, documents, OCR metadata and corrections), so
   a Phase 1 file is refused until it is reset. Phase 3 round 4 raised it to 5 (`unitBudgets`), so a
-  round-3 file is refused too. `npm run mock:reset` (with the dev
+  round-3 file is refused too. Round 5 raised it to 6 (`nextReadingDates`). `npm run mock:reset` (with the dev
   server stopped) deletes the file and any leftover temp files, so fresh demo data is seeded on
   the next start.
 

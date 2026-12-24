@@ -13,11 +13,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate, formatInteger } from "@/lib/utils/format";
+import { formatRupees } from "@/lib/utils/money";
 import { toChartBuckets, unitsText } from "@/lib/utils/usage-format";
 import { requireUser } from "@/modules/auth/server";
 import { SyntheticBadge } from "@/modules/estimates/synthetic-banner";
 import { getServices } from "@/services";
-import type { CycleView } from "@/services/estimate-service";
+import type { CycleView, ForecastView } from "@/services/estimate-service";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -42,19 +43,34 @@ const CYCLE_STATUS: Record<CycleView["state"], string> = {
   meter_changed: "The meter was replaced this cycle: no estimate.",
   needs_reading: "Record a reading to see usage so far.",
   reading_conflict: "Your latest reading and your bill do not agree.",
-  needs_next_date: "Confirm the next reading date to see estimated charges before taxes.",
+  needs_next_date: "Confirm your next reading date on the forecast screen to see the forecast here.",
   estimate: "Estimated charges before taxes are ready.",
 };
 
-function EstimateCard({ cycle, budgetUnits }: { cycle: CycleView | null; budgetUnits: string | null }) {
+/** The likely forecast's charges before taxes, when one approved tariff covers the whole cycle. */
+function likelyCharges(view: ForecastView | null): string | null {
+  const outcome = view?.charges?.find((c) => c.scenario === "likely")?.outcome;
+  if (outcome?.status !== "estimated" || outcome.coverage !== null || outcome.estimates.length !== 1) return null;
+  const e = outcome.estimates[0];
+  return `${e.atLeast ? "at least " : ""}${formatRupees(e.chargesBeforeTaxesPaisa)}`;
+}
+
+function EstimateCard({ view, budgetUnits }: { view: ForecastView | null; budgetUnits: string | null }) {
+  const cycle = view?.cycle ?? null;
   const usage = cycle && "usage" in cycle ? cycle.usage : null;
+  const forecast = cycle?.state === "estimate" && view?.forecast?.status === "forecast" ? view.forecast : null;
+  const charges = forecast ? likelyCharges(view) : null;
   return (
     <StatCard
       icon={WalletCards}
-      label="Bill estimate · current cycle"
+      label={forecast ? "Forecast · current cycle" : "Bill estimate · current cycle"}
       badge={cycle?.synthetic ? <SyntheticBadge /> : undefined}
       value={
-        usage ? (
+        forecast && cycle?.state === "estimate" ? (
+          <span data-testid="dashboard-forecast">
+            {formatInteger(forecast.likely)} <span className="text-base font-semibold text-muted-foreground">units likely</span>
+          </span>
+        ) : usage ? (
           <>
             {unitsText(usage.totalUnits, 0).replace(" kWh", "")} <span className="text-base font-semibold text-muted-foreground">units so far</span>
           </>
@@ -63,7 +79,9 @@ function EstimateCard({ cycle, budgetUnits }: { cycle: CycleView | null; budgetU
         )
       }
       detail={
-        cycle
+        forecast && cycle?.state === "estimate"
+          ? `${formatInteger(forecast.low)} to ${formatInteger(forecast.high)} units by your next reading on ${formatDate(cycle.nextReadingDate)} on "${cycle.connection.nickname}"${charges ? `. Estimated charges before taxes for the likely figure: ${charges}` : ""}. Not a bill total. ${budgetUnits ? `Unit budget: ${formatInteger(Number(budgetUnits))} units per cycle. ` : ""}Rupee budgets stay off until every charge is confirmed.`
+          : cycle
           ? `${usage && "start" in cycle ? `Since ${formatDate(cycle.start.date)} on "${cycle.connection.nickname}". ` : ""}${CYCLE_STATUS[cycle.state]} ${budgetUnits ? `Unit budget: ${formatInteger(Number(budgetUnits))} units per cycle. ` : ""}Rupee budgets stay off until every charge is confirmed.`
           : "Add a connection to estimate your current bill."
       }
@@ -103,8 +121,9 @@ async function DashboardContent() {
   ]);
   const trend = primary?.trend ?? null;
   const estimateConnectionId = primary?.connectionId ?? null;
-  const cycleResult = estimateConnectionId ? await getServices().estimates.currentCycle(user.id, estimateConnectionId) : null;
-  const cycle = cycleResult?.ok ? cycleResult.value : null;
+  // Uses the next reading date saved for the cycle (P3-10), so the forecast shows here once it is confirmed.
+  const forecastResult = estimateConnectionId ? await getServices().estimates.forecastCycle(user.id, estimateConnectionId) : null;
+  const forecastView = forecastResult?.ok ? forecastResult.value : null;
   const budgetResult = estimateConnectionId ? await getServices().budgets.active(user.id, estimateConnectionId) : null;
   const budgetUnits = budgetResult?.ok ? (budgetResult.value?.units ?? null) : null;
 
@@ -181,7 +200,7 @@ async function DashboardContent() {
               : "Needs readings covering most of the last two months."
           }
         />
-        <EstimateCard cycle={cycle} budgetUnits={budgetUnits} />
+        <EstimateCard view={forecastView} budgetUnits={budgetUnits} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">

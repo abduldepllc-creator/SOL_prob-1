@@ -96,6 +96,10 @@ const ALLOWED = {
   tariff_peak_periods: { authenticated: ["SELECT"] },
   // Phase 3 (0017). A user's own unit budgets; ended rather than deleted.
   unit_budgets: { authenticated: ["SELECT", ...cols("INSERT", "user_id", "connection_id", "units"), ...cols("UPDATE", "units", "status", "ended_at")] },
+  // Phase 3 round 5 (0018). The next reading date a user confirmed for a connection's current cycle.
+  next_reading_dates: {
+    authenticated: ["SELECT", "DELETE", ...cols("INSERT", "connection_id", "user_id", "cycle_start", "next_reading_date"), ...cols("UPDATE", "cycle_start", "next_reading_date")],
+  },
   meter_setting_corrections: {
     authenticated: ["SELECT", ...cols("INSERT", "user_id", "connection_id", "meter_id", "setting", "new_value", "reason")],
   },
@@ -576,7 +580,8 @@ const connLeft = await db.query(`select (select count(*) from meter_readings whe
 check(Object.values(connLeft.rows[0]).every((n) => n === 0), "deleting a connection cascades through readings, corrections and bills", JSON.stringify(connLeft.rows[0]));
 
 // =====================================================================================
-// Phase 3: tariff reference data (migrations 0015, 0016). No real rates: made-up test values only.
+// Phase 3: tariff reference data (migrations 0015, 0016). Made-up test rows, coded SYN-*.
+// The real approved rows of migration 0019 exist too: the checks below look at SYN-* rows only.
 // =====================================================================================
 const LESCO = "b1000000-0000-4000-8000-000000000001";
 const RESIDENTIAL = "c1000000-0000-4000-8000-000000000001";
@@ -595,8 +600,8 @@ const tv1 = (await db.query(versionSql("SYN-1", "2030-01-01", "2030-02-01"))).ro
 await db.query(chargeSql(tv1, 0, 100, 1.11));
 await db.query(chargeSql(tv1, 100.01, null, 2.22));
 
-check((await asUser(A, `select id from tariff_versions`)).length === 0, "users cannot see a draft tariff version", "draft version visible");
-check((await asUser(A, `select id from tariff_charges`)).length === 0, "users cannot see the charges of a draft version", "draft charges visible");
+check((await asUser(A, `select id from tariff_versions where code like 'SYN-%'`)).length === 0, "users cannot see a draft tariff version", "draft version visible");
+check((await asUser(A, `select id from tariff_charges where version_id = '${tv1}'`)).length === 0, "users cannot see the charges of a draft version", "draft charges visible");
 await expectError("anon cannot read tariff versions", () => as("anon", null, `select * from tariff_versions`), /permission denied/);
 for (const [label, sql] of [
   ["insert a tariff source", `insert into tariff_sources (title, url, issuer, checked_on) values ('x x x', 'https://x.example', 'xx', '2026-01-01')`],
@@ -619,7 +624,7 @@ await expectError("approval needs approved_at and approved_by",
   () => db.query(`update tariff_versions set status = 'approved' where id = '${tv1}'`), /tariff_versions_approval_recorded/);
 
 await db.query(approveSql("tariff_versions", tv1));
-const seenApproved = await asUser(A, `select v.code, count(c.id)::int n from tariff_versions v join tariff_charges c on c.version_id = v.id group by v.code`);
+const seenApproved = await asUser(A, `select v.code, count(c.id)::int n from tariff_versions v join tariff_charges c on c.version_id = v.id where v.code like 'SYN-%' group by v.code`);
 check(seenApproved.length === 1 && seenApproved[0].n === 2, "users see an approved version and its charges", JSON.stringify(seenApproved));
 await expectError("an approved version's dates are frozen",
   () => db.query(`update tariff_versions set effective_to = '2030-03-01' where id = '${tv1}'`), /approved rows are frozen/);
@@ -647,18 +652,18 @@ await expectError("a withdrawn version cannot be changed again",
 const adj = (await db.query(`insert into tariff_adjustments (code, kind, source_id, rate, billing_month_from, billing_month_to, exemptions)
   values ('SYN-ADJ', 'quarterly_adjustment', '${src}', -0.5, '2030-01-01', '2030-03-01', '{lifeline,prepaid}') returning id`)).rows[0].id;
 await db.query(`insert into tariff_adjustment_providers values ('${adj}', '${LESCO}')`);
-check((await asUser(A, `select id from tariff_adjustments`)).length === 0 && (await asUser(A, `select * from tariff_adjustment_providers`)).length === 0,
+check((await asUser(A, `select id from tariff_adjustments where code like 'SYN-%'`)).length === 0 && (await asUser(A, `select * from tariff_adjustment_providers where adjustment_id = '${adj}'`)).length === 0,
   "users cannot see a draft adjustment or its providers", "draft adjustment visible");
 await expectError("an adjustment billing month must be the first of a month",
   () => db.query(`insert into tariff_adjustments (code, kind, source_id, rate, billing_month_from, billing_month_to) values ('SYN-BAD', 'quarterly_adjustment', '${src}', 1, '2030-01-15', '2030-02-01')`), /tariff_adjustments_from_first/);
 await db.query(approveSql("tariff_adjustments", adj));
-check((await asUser(A, `select * from tariff_adjustment_providers`)).length === 1, "users see an approved adjustment's providers", "approved adjustment hidden");
+check((await asUser(A, `select * from tariff_adjustment_providers where adjustment_id = '${adj}'`)).length === 1, "users see an approved adjustment's providers", "approved adjustment hidden");
 await expectError("providers of an approved adjustment are frozen",
   () => db.query(`delete from tariff_adjustment_providers where adjustment_id = '${adj}'`), /frozen/);
 
 const tax = (await db.query(`insert into tax_rules (code, name, treatment, rate_percent, source_id, effective_from)
   values ('SYN-TAX', 'Synthetic tax', 'estimate', 1, '${src}', '2030-01-01') returning id`)).rows[0].id;
-check((await asUser(A, `select id from tax_rules`)).length === 0, "users cannot see a draft tax rule", "draft tax visible");
+check((await asUser(A, `select id from tax_rules where code like 'SYN-%'`)).length === 0, "users cannot see a draft tax rule", "draft tax visible");
 await expectError("a tax rule that estimates needs a rate and a source",
   () => db.query(`insert into tax_rules (code, name, treatment, effective_from) values ('SYN-T2', 'xx', 'estimate', '2030-01-01')`), /tax_rules_estimate_needs_rate_and_source/);
 await db.query(approveSql("tax_rules", tax));
@@ -736,12 +741,107 @@ check(retired.rows[0].n === 3, "the three residential sub-categories are retired
   check(rupees.rows[0].n === 0, "unit budgets have no rupee column", JSON.stringify(rupees.rows));
 }
 
+// --- Migration 0019: the approved real rows (owner-approved, verified by agent) ------------------
+{
+  const KE = "b1000000-0000-4000-8000-000000000002";
+  const seen = (await asUser(A, `select (select count(*) from tariff_versions where code like 'CY2026-%')::int v,
+    (select count(*) from tariff_charges c join tariff_versions t on t.id = c.version_id where t.code like 'CY2026-%')::int c,
+    (select count(*) from tariff_adjustments where code ~ '^(FFCA|QTA)-')::int a,
+    (select count(*) from tariff_adjustment_providers p join tariff_adjustments t on t.id = p.adjustment_id where t.code ~ '^(FFCA|QTA)-')::int ap,
+    (select count(*) from tax_rules where code in ('SALES_TAX', 'INCOME_TAX'))::int t,
+    (select count(*) from tariff_versions where code like 'CY2026-%' and approved_by = 'approved by owner via prompt, verified by agent')::int recorded`))[0];
+  // 12 providers x 2 versions; charges: 11 XWDISCOs x 12 (V1, no ToU) + K-Electric 14 (V1) + 12 x 14 (V2) = 314.
+  check(seen.v === 24 && seen.c === 314 && seen.a === 4 && seen.ap === 48 && seen.t === 2 && seen.recorded === 24,
+    "signed-in users see the 24 approved versions, 314 charges, 4 adjustments and 2 tax rules, with the approval recorded", JSON.stringify(seen));
+  const row = (await asUser(A, `select c.energy_rate::text e, c.fixed_charge::text f, c.fixed_charge_basis::text b from tariff_charges c
+    join tariff_versions v on v.id = c.version_id where v.provider_id = '${LESCO}' and v.code = 'CY2026-V2' and c.rate_class = 'unprotected' and c.from_units = 301`))[0];
+  check(row?.e === "36.4600" && row?.f === "400.0000" && row?.b === "per_kw_sanctioned", "LESCO V2 301-400 units: Rs 36.46/kWh and Rs 400/kW (as read)", JSON.stringify(row));
+  const keTou = (await asUser(A, `select count(*)::int n from tariff_charges c join tariff_versions v on v.id = c.version_id
+    where v.code = 'CY2026-V1' and c.rate_class = 'time_of_use' and v.provider_id <> '${KE}'`))[0];
+  check(keTou.n === 0, "V1 time-of-use rates are not loaded for the XWDISCOs (unreadable)", JSON.stringify(keTou));
+  const xwEnd = (await asUser(A, `select count(*)::int n from tariff_versions where code = 'CY2026-V2' and effective_to is null`))[0];
+  check(xwEnd.n === 1, "only K-Electric's V2 is open-ended; the XWDISCOs' V2 ends 13-01-2027", JSON.stringify(xwEnd));
+  const ffca = (await asUser(A, `select exemptions::text e, unconfirmed_exemptions::text u from tariff_adjustments where code = 'FFCA-2027-01-02'`))[0];
+  check(ffca?.e === "{}" && ffca?.u === "{lifeline,prepaid,ev_charging}", "FFCA Jan-Feb 2027: lifeline, prepaid and EV charging are unconfirmed", JSON.stringify(ffca));
+  await expectError("anon cannot read the approved rates", () => as("anon", null, `select * from tariff_charges`), /permission denied/);
+  await expectError("users cannot change an approved rate", () => asUser(A, `update tariff_charges set energy_rate = 1`), /permission denied/);
+  await expectError("an approved real rate is frozen, even for the service role",
+    () => db.query(`update tariff_charges set energy_rate = 1 where id = (select c.id from tariff_charges c join tariff_versions v on v.id = c.version_id where v.code = 'CY2026-V2' limit 1)`), /frozen/);
+  await expectError("an adjustment group cannot be both exempt and unconfirmed",
+    () => db.query(`insert into tariff_adjustments (code, kind, source_id, rate, billing_month_from, billing_month_to, exemptions, unconfirmed_exemptions)
+      values ('SYN-BOTH', 'fuel_charges_adjustment', '${src}', 1, '2030-01-01', '2030-01-01', '{lifeline}', '{lifeline}')`), /tariff_adjustments_exemptions_disjoint/);
+}
+
+// --- Migration 0018: replacing an approved version (e.g. notified mid-January, applies from 1 January) --
+{
+  const KE = "b1000000-0000-4000-8000-000000000002";
+  // FESCO: LESCO already has an open-ended SYN-* version from 2035 (above).
+  const FESCO = "b1000000-0000-4000-8000-000000000003";
+  const insert = (code, from, to, replaces = null, provider = FESCO) => `insert into tariff_versions (code, provider_id, tariff_category_id, source_id, effective_from, effective_to, effective_from_basis, replaces_version_id, replaces_version_code)
+    values ('${code}', '${provider}', '${RESIDENTIAL}', '${src}', '${from}', ${to ? `'${to}'` : "null"}, 'stated', ${replaces ? `'${replaces.id}', '${replaces.code}'` : "null, null"}) returning id`;
+  const old = { id: (await db.query(insert("SYN-OLD", "2036-01-01", null))).rows[0].id, code: "SYN-OLD" };
+  await db.query(chargeSql(old.id, 0, null, 5));
+  await db.query(approveSql("tariff_versions", old.id));
+  await expectError("the approved version's end date cannot simply be changed (frozen)",
+    () => db.query(`update tariff_versions set effective_to = '2036-03-01' where id = '${old.id}'`), /approved rows are frozen/);
+  await expectError("a replacement must name the replaced version's code",
+    () => db.query(insert("SYN-BADCODE", "2036-03-01", null, { id: old.id, code: "SYN-WRONG" })), /replaces_version_code must be/);
+  await expectError("a replacement must be the same provider and category",
+    () => db.query(insert("SYN-OTHERPROV", "2036-03-01", null, old, KE)), /same provider and category/);
+  const head = (await db.query(insert("SYN-OLD.1", "2036-01-01", "2036-03-01", old))).rows[0].id;
+  await db.query(chargeSql(head, 0, null, 5));
+  const fresh = (await db.query(insert("SYN-NEW", "2036-03-01", null, old))).rows[0].id;
+  await db.query(chargeSql(fresh, 0, null, 6));
+  pass("a backdated replacement is prepared as draft rows next to the approved version");
+  await expectError("the replacement cannot be approved while the old version is still approved",
+    () => db.query(approveSql("tariff_versions", fresh)), /until the version it replaces is withdrawn/);
+  await db.exec(`begin;
+    update tariff_versions set status = 'withdrawn' where id = '${old.id}';
+    update tariff_versions set status = 'approved', approved_at = now(), approved_by = 'owner (test)' where id in ('${head}', '${fresh}');
+    commit;`);
+  const visible = await asUser(A, `select code, replaces_version_code from tariff_versions where code like 'SYN-OLD%' or code = 'SYN-NEW' order by effective_from, code`);
+  check(JSON.stringify(visible) === JSON.stringify([{ code: "SYN-OLD.1", replaces_version_code: "SYN-OLD" }, { code: "SYN-NEW", replaces_version_code: "SYN-OLD" }]),
+    "after the replacement users see only the new rows, each naming the version it replaced", JSON.stringify(visible));
+  await expectError("the withdrawn version stays frozen", () => db.query(`update tariff_versions set notes = 'x' where id = '${old.id}'`), /withdrawn row cannot be changed/);
+  await expectError("users cannot see the withdrawn version's charges",
+    async () => { if ((await asUser(A, `select id from tariff_charges where version_id = '${old.id}'`)).length === 0) throw new Error("hidden"); }, /hidden/);
+}
+
+// --- Migration 0018: saved next reading dates (owner only) -------------------------------------
+{
+  const nrd = (uid, conn, start, next) => `insert into next_reading_dates (connection_id, user_id, cycle_start, next_reading_date) values ('${conn}', '${uid}', '${start}', '${next}')`;
+  await asUser(A, nrd(A, a1, "2026-11-24", "2026-12-24"));
+  check((await asUser(A, `select next_reading_date::text d from next_reading_dates where connection_id = '${a1}'`))[0]?.d === "2026-12-24",
+    "the owner can save the next reading date for a connection", "save next reading date");
+  await expectError("only one saved date per connection", () => asUser(A, nrd(A, a1, "2026-11-24", "2026-12-20")), /next_reading_dates_pkey/);
+  await expectError("the next reading date must be after the cycle start", () => asUser(A, `update next_reading_dates set next_reading_date = '2026-11-24' where connection_id = '${a1}'`), /next_reading_dates_range/);
+  await expectError("the next reading date must be within 62 days of the cycle start", () => asUser(A, `update next_reading_dates set next_reading_date = '2027-01-26' where connection_id = '${a1}'`), /next_reading_dates_range/);
+  await expectError("cannot save a date on another user's connection (owner FK)", () => asUser(A, nrd(A, b1, "2026-11-24", "2026-12-24")), /next_reading_dates_connection_owner_fk/);
+  await expectError("cannot save a date owned by another user", () => asUser(A, nrd(B, b1, "2026-11-24", "2026-12-24")), /row-level security/);
+  check((await asUser(B, `select connection_id from next_reading_dates where connection_id = '${a1}'`)).length === 0, "another user cannot read the saved date (looks like not found)", "B saw A's date");
+  check((await asUser(B, `update next_reading_dates set next_reading_date = '2026-12-25' where connection_id = '${a1}' returning connection_id`)).length === 0, "another user cannot change the saved date", "B changed A's date");
+  check((await asUser(B, `delete from next_reading_dates where connection_id = '${a1}' returning connection_id`)).length === 0, "another user cannot delete the saved date", "B deleted A's date");
+  await expectError("an anonymous visitor cannot read saved dates", () => as("anon", null, `select * from next_reading_dates`), /permission denied/);
+  await expectError("cannot move a saved date to another connection", () => asUser(A, `update next_reading_dates set connection_id = '${b1}' where connection_id = '${a1}'`), /permission denied/);
+  // A bill dated on or before the saved cycle's start keeps the date; a later one starts a new cycle and clears it.
+  const billRead = (month, readingDate) => `insert into bills (id, user_id, connection_id, billing_month, amount_payable_paisa, field_sources, reading_date)
+    values ('${randomUUID()}', '${A}', '${a1}', '${month}', 100, '{"amountPayable":"manual"}', '${readingDate}')`;
+  await asUser(A, billRead("2026-11-01", "2026-11-24"));
+  check((await asUser(A, `select 1 from next_reading_dates where connection_id = '${a1}'`)).length === 1, "a bill read on the cycle start does not clear the saved date", "cleared too early");
+  await asUser(A, billRead("2026-12-01", "2026-12-23"));
+  check((await asUser(A, `select 1 from next_reading_dates where connection_id = '${a1}'`)).length === 0, "a new bill with a later reading date clears the saved date (new cycle)", "not cleared");
+  await asUser(A, nrd(A, a1, "2026-12-23", "2027-01-22"));
+  await asUser(A, `delete from next_reading_dates where connection_id = '${a1}'`);
+  check((await asUser(A, `select 1 from next_reading_dates where connection_id = '${a1}'`)).length === 0, "the owner can delete their saved date", "delete own");
+}
+
 // Data for the account-deletion cascade below.
 const a3 = randomUUID();
 await asUser(A, connectionSql(a3, A, "fpA3", { nick: "Cascade" }) + meterSql(a3, A));
 const meterA3 = (await asUser(A, `select id from meters where connection_id = '${a3}'`))[0].id;
 await asUser(A, readingSql(randomUUID(), A, a3, meterA3, "2026-03-01 10:00+05", [["total", 5]]) + billSql(randomUUID(), A, a3, "2026-03-01"));
 await asUser(A, `insert into unit_budgets (user_id, connection_id, units) values ('${A}', '${a3}', 150)`);
+await asUser(A, `insert into next_reading_dates (connection_id, user_id, cycle_start, next_reading_date) values ('${a3}', '${A}', '2026-03-01', '2026-03-31')`);
 
 // --- Cascade on account deletion ------------------------------------------------------------
 await db.exec(`delete from auth.users where id = '${A}'`);
@@ -751,9 +851,10 @@ const left = await db.query(`select (select count(*) from profiles where id = '$
   (select count(*) from meter_readings where user_id = '${A}')::int r,
   (select count(*) from reading_register_values where user_id = '${A}')::int v,
   (select count(*) from bills where user_id = '${A}')::int b,
-  (select count(*) from unit_budgets where user_id = '${A}')::int u`);
+  (select count(*) from unit_budgets where user_id = '${A}')::int u,
+  (select count(*) from next_reading_dates where user_id = '${A}')::int n`);
 check(Object.values(left.rows[0]).every((n) => n === 0),
-  "deleting auth user cascades to profile, connections, meters, readings, bills and budgets", `cascade ${JSON.stringify(left.rows[0])}`);
+  "deleting auth user cascades to profile, connections, meters, readings, bills, budgets and saved next reading dates", `cascade ${JSON.stringify(left.rows[0])}`);
 
 // --- Migration 0014 on existing data (fresh database) ------------------------------
 {

@@ -71,7 +71,7 @@ cannot prove the following:
 
 | Id | Item |
 |---|---|
-| P3-1 | **No real rate is approved.** The tariff tables are empty in every environment; the mock uses synthetic rates. Real rates arrive only after owner approval, through a new migration, mirrored in `src/data/reference/approved-tariffs.ts` (the worked-example tests then run). |
+| P3-1 | ~~No real rate is approved.~~ **Round 5:** V1, V2, QTA Q2/Q3, FFCA, sales tax and the income tax note are approved and loaded (migration 0019; tariff review §0e). Not loaded: see P3-13 to P3-15. |
 | P3-2 | Electricity duty, PTV fee, debt service surcharge and further tax are listed as "not included, unconfirmed". Rupee budgets stay off until each is confirmed as charged or not (see the tariff review). |
 | P3-3 | Long billing periods are pro-rated to the days of the billing month (decided). When the Consumer Service Manual's 30-day method gives a different total or slab, the estimate shows a note with both. |
 | P3-4 | The estimate screen prices the usage **so far**; the forecast page projects the whole cycle (round 4). The forecast is tested only on synthetic households (mean error 14.1%): its accuracy for real homes is unknown. See [forecast.md](forecast.md). |
@@ -79,7 +79,12 @@ cannot prove the following:
 | P3-7 | ~~The uncertain-start note showed ISO dates.~~ **Fixed in round 4:** it reads "1 Feb 2026". |
 | P3-8 | The Tariffs page lists tax rules once, from the last provider loaded (tax rules are not provider-specific except for exclusions, which are shown per provider). |
 | P3-9 | In this Windows environment, Vitest 5's default reporter sometimes fails every file at collection ("Cannot read properties of undefined (reading 'config')"). In round 4 it also hit unchanged files with the JSON reporter. `--pool=vmThreads` (with `--reporter=json --outputFile=<file>`) runs every test normally. CI (Linux) is unaffected. |
-| P3-10 | The next reading date is not stored: it is entered on the estimate, forecast and budget pages and kept in the URL. The dashboard therefore shows no forecast. |
+| P3-10 | ~~The next reading date is not stored.~~ **Fixed in round 5:** saved per connection for the cycle (`next_reading_dates`, migration 0018), cleared by a new bill, and the dashboard shows the forecast. Limit: a cycle started from a start the user typed (no bill) is not known on the dashboard, so it shows no forecast there. |
 | P3-11 | The forecast uses only the user's readings and bills (no weather, holidays or appliance changes). The 365-day shift for "same period last year" ignores leap days. |
-| P3-12 | V3 (Annex-B-1, XWDISCOs from about 13-01-2027) stays draft: both official copies found are blurred (tariff review §0d). |
+| P3-12 | V3 (Annex-B-1, XWDISCOs from about 13-01-2027) stays draft: both official copies found are blurred (tariff review §0d). XWDISCO cycles past 13-01-2027 show the partial-coverage message (tested). |
+| P3-13 | V1 time-of-use energy rates for the 11 XWDISCOs are not loaded: the Annex-A-1 cells are unreadable in all 13 official copies. A ToU period under V1 at an XWDISCO gets no estimate ("tariff incomplete"). |
+| P3-14 | Minimum monthly charges are not loaded (footnote blurred). Where one would apply (no fixed charge, e.g. lifeline), the estimate lists it as "not included". |
+| P3-15 | FFCA for lifeline, prepaid and EV charging in January–February 2027 is unconfirmed (S.R.O. 2353 names no exempt group; those months' FCA decisions are not issued). Those users see it as "not included". |
+| P3-16 | Debt service surcharge: researched, not loaded. S.R.O. 408(I)/2023 itself was not found in an official copy (tariff review §0f). |
+| P3-17 | A backdated tariff is added by a manual, reviewed migration (docs/tariff-update.md); nothing checks NEPRA automatically. |
 | P3-5 | Residential status, prepaid and net metering are user-declared. The app does not check them against usage history. |

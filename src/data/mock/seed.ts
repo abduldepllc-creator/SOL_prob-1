@@ -128,6 +128,7 @@ export function createDemoSeed(deps: SeedDependencies): MockDatabaseState {
     documents: [],
     ocrExtractions: [],
     unitBudgets: [],
+    nextReadingDates: [],
   };
 }
 

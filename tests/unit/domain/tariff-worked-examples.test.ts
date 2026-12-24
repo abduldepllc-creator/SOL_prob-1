@@ -72,11 +72,23 @@ describe("worked examples (real rates)", () => {
     });
 
     it("B under V1 (January 2026 billing): energy and fixed charge 13,496.50; adjustments not included", () => {
-      const outcome = estimateBill(data!, input({ units: { kind: "total", total: "350" }, period: { start: "2025-12-24", end: "2026-01-24" }, billingMonth: "2026-01" }, { sanctionedLoadKw: "4.00" }));
+      // Owner decision (round 5): the reading period lies inside January 2026, which V1 fully covers ("under V1,
+      // January 2026", §7). The expected total is unchanged. A period starting before V1 is tested below.
+      const outcome = estimateBill(data!, input({ units: { kind: "total", total: "350" }, period: { start: "2026-01-01", end: "2026-01-31" }, billingMonth: "2026-01" }, { sanctionedLoadKw: "4.00" }));
       if (outcome.status !== "estimated") throw new Error(outcome.reason);
       const e = outcome.estimates[0];
       expect(e.lines.filter((l) => l.kind === "energy" || l.kind === "fixed").reduce((s, l) => s + l.amountPaisa, 0)).toBe(1_349_650);
       expect(outcome.notIncluded.map((i) => i.code)).toEqual(expect.arrayContaining(["fuel_charges_adjustment", "quarterly_adjustment"]));
+    });
+
+    it("B under V1 from 24 Dec 2025: only the 23 days V1 covers are priced (13,496.50 x 23/31, line by line); the rest is listed", () => {
+      const outcome = estimateBill(data!, input({ units: { kind: "total", total: "350" }, period: { start: "2025-12-24", end: "2026-01-24" }, billingMonth: "2026-01" }, { sanctionedLoadKw: "4.00" }));
+      if (outcome.status !== "estimated") throw new Error(outcome.reason);
+      const e = outcome.estimates[0];
+      // Energy 1,329,650 x 23/31 = 986,514.5 -> 986,515; fixed 20,000 x 23/31 = 14,838.7 -> 14,839.
+      expect(e.lines.filter((l) => l.kind === "energy" || l.kind === "fixed").reduce((s, l) => s + l.amountPaisa, 0)).toBe(1_001_354);
+      expect(e.derivedRules).toContain("partial_coverage");
+      expect(outcome.notIncluded[0].label).toBe("Usage from 24 Dec 2025 to 31 Dec 2025 (8 days, about 90 units)");
     });
   });
 });

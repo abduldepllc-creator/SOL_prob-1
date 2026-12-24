@@ -19,14 +19,19 @@ import type {
   CycleView,
 } from "@/services/estimate-service";
 
+import { clearNextReadingDateAction, saveNextReadingDateAction } from "./actions";
 import { RefusalCard } from "./estimate-view";
 
 /**
  * The current billing cycle, shared by the estimate, forecast and budget
  * pages: its summary, the start and next-reading-date forms, and a screen for
- * every state that has no figures yet. Forms are plain GET forms; `hidden`
- * carries page parameters (e.g. the connection) through a submit.
+ * every state that has no figures yet. The start form is a plain GET form;
+ * `hidden` carries page parameters (e.g. the connection) through a submit.
+ * The next-reading-date form posts to a server action that saves the date for
+ * the cycle (P3-10) and returns to `page`.
  */
+export type CyclePage = "estimate" | "forecast" | "budget";
+
 export type Query = Record<string, string | string[] | undefined>;
 export const one = (v: string | string[] | undefined) =>
   Array.isArray(v) ? v[0] : v;
@@ -148,15 +153,16 @@ export function NextDateForm({
   view,
   value,
   error,
-  hidden = {},
+  page = "estimate",
   submitLabel,
 }: {
   view: Extract<CycleView, { usage: unknown }>;
   value: string;
   error: string | null;
-  hidden?: Record<string, string>;
+  page?: CyclePage;
   submitLabel?: string;
 }) {
+  const saved = view.state === "estimate" && view.nextReadingDateSaved;
   return (
     <Card className="shadow-card">
       <CardHeader>
@@ -171,11 +177,12 @@ export function NextDateForm({
       </CardHeader>
       <CardContent>
         <form
-          method="get"
+          action={saveNextReadingDateAction}
           className="flex flex-wrap items-end gap-3"
           aria-label="Confirm the next reading date"
         >
-          <Hidden values={hidden} />
+          <input type="hidden" name="connectionId" value={view.connection.id} />
+          <input type="hidden" name="page" value={page} />
           <StartHidden start={view.start} />
           <FormField
             id="nextReadingDate"
@@ -196,6 +203,24 @@ export function NextDateForm({
               (view.state === "estimate" ? "Update estimate" : "Show estimate")}
           </Button>
         </form>
+        {saved ? (
+          <form
+            action={clearNextReadingDateAction}
+            className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-muted-foreground"
+            data-testid="next-date-saved"
+          >
+            <input type="hidden" name="connectionId" value={view.connection.id} />
+            <input type="hidden" name="page" value={page} />
+            <span>
+              Saved for this cycle. Your dashboard shows the forecast to{" "}
+              {formatDate(view.nextReadingDate)} until your next bill starts a
+              new cycle.
+            </span>
+            <Button type="submit" variant="link" size="sm" className="h-auto p-0">
+              Forget this date
+            </Button>
+          </form>
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -309,11 +334,13 @@ export function CycleStates({
   view,
   query,
   hidden = {},
+  page = "estimate",
   submitLabel,
 }: {
   view: Exclude<CycleView, { state: "estimate" }>;
   query: Query;
   hidden?: Record<string, string>;
+  page?: CyclePage;
   submitLabel?: string;
 }) {
   const id = view.connection.id;
@@ -409,7 +436,7 @@ export function CycleStates({
             view={view}
             value={one(query.nextReadingDate) || view.suggestedNextReadingDate}
             error={view.error}
-            hidden={hidden}
+            page={page}
             submitLabel={submitLabel}
           />
         </>

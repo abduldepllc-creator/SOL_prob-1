@@ -141,7 +141,7 @@ async function Budget({ searchParams }: { searchParams: Promise<Query> }) {
         cycle.state === "estimate" ? (
           <>
             <CycleSummary view={cycle} />
-            <NextDateForm view={cycle} value={cycle.nextReadingDate} error={null} hidden={hidden} submitLabel="Update" />
+            <NextDateForm view={cycle} value={cycle.nextReadingDate} error={null} page="budget" submitLabel="Update" />
             {status ? <BudgetStatusCard status={status} forecast={view.forecast} /> : null}
             {view.forecast?.status === "insufficient" ? <ForecastInsufficient forecast={view.forecast} connectionId={selected.id} /> : null}
             <p className="text-sm text-muted-foreground">
@@ -152,7 +152,7 @@ async function Budget({ searchParams }: { searchParams: Promise<Query> }) {
             </p>
           </>
         ) : (
-          <CycleStates view={cycle} query={query} hidden={hidden} submitLabel="Show budget progress" />
+          <CycleStates view={cycle} query={query} hidden={hidden} page="budget" submitLabel="Show budget progress" />
         )
       ) : null}
     </div>

@@ -13,17 +13,19 @@ import type {
   TariffRepository,
 } from "@/data/repositories";
 import type { AuthUser } from "@/domain/auth/types";
+import type { TariffData } from "@/domain/tariffs/types";
 import { findOverlappingMeter, METER_PERIOD_OVERLAP, nextFreeInstallDate } from "@/domain/connections/meter-periods";
 import { CONNECTION_TARIFF_DEFAULTS, type ConnectionRecord, type MeterRecord, type NewMeterRecord } from "@/domain/connections/types";
 import { err, ok, type Result } from "@/types/result";
 
 import { createMockBillRepository } from "./mock-bill-repository";
 import { createMockBudgetRepository } from "./mock-budget-repository";
+import { createMockNextReadingRepository } from "./mock-next-reading-repository";
 import { cascadeConnection, createMockContext } from "./mock-context";
 import type { MockDatabase } from "./mock-database";
 import { createMockDocumentRepository } from "./mock-document-repository";
 import { createMockReadingRepository } from "./mock-reading-repository";
-import { syntheticTariffData } from "./synthetic-tariffs";
+import { mockTariffData } from "./mock-tariff-data";
 
 /** Where the mock auth adapter keeps its session token (a cookie in the app, memory in tests). */
 export interface SessionStore {
@@ -48,6 +50,8 @@ export interface MockRepositoryDependencies {
   now?: () => Date;
   newId?: () => string;
   logger?: Pick<Console, "error">;
+  /** Tariff rows served by the mock adapter. Defaults to MOCK_TARIFF_DATA (see mock-tariff-data.ts). */
+  tariffData?: TariffData;
 }
 
 const INVALID_CREDENTIALS = "The email or password you entered is incorrect.";
@@ -267,9 +271,9 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
     },
   };
 
-  // Synthetic data only (see synthetic-tariffs.ts). Returns drafts too, like a
-  // service-role read: callers must keep only approved rows.
-  const tariffData = syntheticTariffData();
+  // The approved real rows, or the synthetic test data (mock-tariff-data.ts). Returns
+  // drafts too, like a service-role read: callers must keep only approved rows.
+  const tariffData = deps.tariffData ?? mockTariffData();
   const tariffs: TariffRepository = {
     async loadForProvider(providerId) {
       const copy = structuredClone(tariffData);
@@ -295,5 +299,6 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
     bills: createMockBillRepository(context),
     documents: createMockDocumentRepository(context),
     budgets: createMockBudgetRepository(context),
+    nextReadings: createMockNextReadingRepository(context),
   };
 }

@@ -57,7 +57,15 @@ const approved = { status: "approved" as const, approvedAt: "2026-12-24T00:00:00
 const draft = { status: "draft" as const, approvedAt: null, approvedBy: null, notes: "SYNTHETIC DRAFT — must never be used." };
 
 function versionsFor(providerId: string): TariffVersion[] {
-  const base = { providerId, tariffCategoryId: RESIDENTIAL, sourceId: SYNTHETIC_SOURCE_ID, minimumChargeSinglePhase: "10.00", minimumChargeThreePhase: "20.00" };
+  const base = {
+    providerId,
+    tariffCategoryId: RESIDENTIAL,
+    sourceId: SYNTHETIC_SOURCE_ID,
+    minimumChargeSinglePhase: "10.00",
+    minimumChargeThreePhase: "20.00",
+    replacesVersionId: null,
+    replacesVersionCode: null,
+  };
   const lifeline = [charge("lifeline", "total", "whole_slab", "0", "50", "1.00"), charge("lifeline", "total", "whole_slab", "51", "100", "2.00")];
   return [
     {
@@ -150,6 +158,7 @@ export function syntheticTariffData(): TariffData {
         billingMonthFrom: "2026-11",
         billingMonthTo: "2027-01",
         exemptions: ["lifeline", "prepaid"],
+        unconfirmedExemptions: [],
         providerIds,
       },
       {
@@ -162,6 +171,7 @@ export function syntheticTariffData(): TariffData {
         billingMonthFrom: "2026-01",
         billingMonthTo: "2027-12",
         exemptions: [],
+        unconfirmedExemptions: [],
         providerIds,
       },
     ],

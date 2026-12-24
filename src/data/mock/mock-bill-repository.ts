@@ -5,6 +5,7 @@ import { err, ok, type Result } from "@/types/result";
 
 import type { MockContext } from "./mock-context";
 import type { MockDatabaseState } from "./mock-database";
+import { clearNextReadingDateForBill } from "./mock-next-reading-repository";
 
 const BILL_NOT_FOUND = "Bill not found.";
 export const DUPLICATE_BILL_MONTH = "A bill for this connection and billing month already exists.";
@@ -60,6 +61,7 @@ export function createMockBillRepository(ctx: MockContext): BillRepository {
         const timestamp = now();
         const record: BillRecord = { ...structuredClone(data), userId, createdAt: timestamp, updatedAt: timestamp };
         s.bills.push(record);
+        clearNextReadingDateForBill(s, record.connectionId, record.readingDate);
 
         let documentId: string | null = null;
         if (options.documentId) {
@@ -101,6 +103,7 @@ export function createMockBillRepository(ctx: MockContext): BillRepository {
           createdAt: bill.createdAt,
           updatedAt: now(),
         });
+        clearNextReadingDateForBill(s, bill.connectionId, bill.readingDate);
         return ok(bill);
       });
     },

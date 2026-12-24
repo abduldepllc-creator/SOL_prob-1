@@ -80,6 +80,14 @@ function PeakHours({ periods }: { periods: TariffPeakPeriod[] }) {
   );
 }
 
+const GROUP_LABELS: Record<string, string> = {
+  lifeline: "lifeline consumers",
+  prepaid: "prepaid consumers",
+  ev_charging: "EV charging stations",
+  incremental_package: "incremental package units",
+};
+const groups = (list: string[]) => list.map((g) => GROUP_LABELS[g] ?? g).join(", ");
+
 function ProviderTariffs({ entry, synthetic }: { entry: TariffOverview["providers"][number]; synthetic: boolean }) {
   return (
     <section className="space-y-4" aria-labelledby={`p-${entry.provider.id}`}>
@@ -109,6 +117,17 @@ function ProviderTariffs({ entry, synthetic }: { entry: TariffOverview["provider
               <p className="text-[0.8125rem]">
                 Source: <SourceLine source={v.source} />
               </p>
+              {v.replacesVersionCode ? (
+                <p className="text-[0.8125rem]" data-testid="tariff-replaces">
+                  Replaces {v.replacesVersionCode}, which was withdrawn. Estimates for these dates use this version.
+                </p>
+              ) : null}
+              {!synthetic && v.approvedBy ? (
+                <p className="text-[0.8125rem] text-muted-foreground" data-testid="tariff-approval">
+                  Rates {v.approvedBy}
+                  {v.approvedAt ? ` (${formatDate(v.approvedAt.slice(0, 10))})` : ""}.
+                </p>
+              ) : null}
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2">
@@ -140,7 +159,8 @@ function ProviderTariffs({ entry, synthetic }: { entry: TariffOverview["provider
               </div>
               <p className="text-sm text-muted-foreground">
                 Minimum monthly charge where no fixed charge applies: single phase {v.minimumChargeSinglePhase ? `Rs ${v.minimumChargeSinglePhase}` : "unavailable"},
-                three phase {v.minimumChargeThreePhase ? `Rs ${v.minimumChargeThreePhase}` : "unavailable"}.
+                three phase {v.minimumChargeThreePhase ? `Rs ${v.minimumChargeThreePhase}` : "unavailable"}
+                {!v.minimumChargeSinglePhase || !v.minimumChargeThreePhase ? " (not verified from an official copy, so estimates list it as not included)" : ""}.
               </p>
               <PeakHours periods={v.peakPeriods} />
             </CardContent>
@@ -160,7 +180,13 @@ function ProviderTariffs({ entry, synthetic }: { entry: TariffOverview["provider
                   <p className="font-medium">
                     {a.code}: Rs {a.rate} per kWh, billed {monthLabel(a.billingMonthFrom)} to {monthLabel(a.billingMonthTo)}
                   </p>
-                  {a.exemptions.length ? <p className="text-muted-foreground">Not charged to: {a.exemptions.join(", ")}</p> : null}
+                  {a.exemptions.length ? <p className="text-muted-foreground">Not charged to: {groups(a.exemptions)}</p> : null}
+                  {a.unconfirmedExemptions.length ? (
+                    <p className="text-muted-foreground" data-testid="adjustment-unconfirmed">
+                      Unconfirmed for: {groups(a.unconfirmedExemptions)}. No official source says whether they pay it, so their estimates list it as not
+                      included.
+                    </p>
+                  ) : null}
                   <p className="text-[0.8125rem]">
                     Source: <SourceLine source={a.source} />
                   </p>

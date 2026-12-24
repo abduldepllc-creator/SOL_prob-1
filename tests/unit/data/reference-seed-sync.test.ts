@@ -65,10 +65,15 @@ describe("supabase/migrations", () => {
     expect(tables).toBeGreaterThan(0);
   });
 
-  // Phase 3: real rates are NOT approved yet, so no migration may load tariff
-  // rows. Change this deliberately, in the change that adds the approved rates.
-  it("load no tariff rates", () => {
-    for (const file of files) {
+  // Only the owner-approved rates migration (round 5) may load tariff rows. Its
+  // content is generated from src/data/reference/approved-tariffs.ts and
+  // checked in tests/unit/data/approved-tariffs-migration.test.ts. A later
+  // approved tariff needs its own new file, added here deliberately.
+  const RATE_MIGRATIONS = ["20261226000200_approved_tariffs_2026.sql"];
+
+  it("load tariff rates only in the approved rates migrations", () => {
+    for (const file of RATE_MIGRATIONS) expect(files, file).toContain(file);
+    for (const file of files.filter((f) => !RATE_MIGRATIONS.includes(f))) {
       const sql = readFileSync(join(dir, file), "utf8");
       expect(sql, file).not.toMatch(/insert into public\.(tariff_sources|tariff_versions|tariff_charges|tariff_adjustments|tariff_adjustment_providers|tax_rules|tax_rule_provider_exclusions)\b/i);
     }
@@ -109,4 +114,6 @@ const FROZEN_MIGRATIONS = {
   "20261224000300_tariff_reference.sql": "e79601f0d8484b1df0bbec4cbab0f74bb4438ea567ea5f131618c4dc937b8dcb",
   "20261224000400_tariff_uncertain_start_and_peak_periods.sql": "8e2fa31dc1e4ce4bf032677e83bcc4c87a8562e5ea7d0f4dab136306d90df5da",
   "20261225000100_unit_budgets.sql": "cf6be19969602e3b06da78e71545da83f98d624857d07b615de60bebf497c66b",
+  "20261226000100_tariff_replacement_and_next_reading_dates.sql": "a97646e6d92c0c53082463a414f0014b57cf8b4b5eb0af05797371541882e751",
+  "20261226000200_approved_tariffs_2026.sql": "d70439e065f7d5fb796ac85044698141d7ee2b0aa4d0052be2c1cb4856e4c602",
 };

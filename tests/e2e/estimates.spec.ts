@@ -3,9 +3,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { chooseOption, signIn } from "./helpers";
 
 /**
- * Bill estimate screen, Tariffs page and dashboard card. SYNTHETIC rates only
- * (mock adapter). Fixed past dates are used, so results do not depend on the
- * day the tests run. Desktop and mobile share one in-memory server, so each
+ * Bill estimate screen, Tariffs page and dashboard card, with the owner-approved
+ * real rates the mock adapter serves by default (round 5; the amounts come from
+ * LESCO CY2026-V1 and CY2026-V2, FFCA-2026-12 and QTA-Q3-CY2026). Fixed past
+ * dates are used, so results do not depend on the day the tests run. Desktop and mobile share one in-memory server, so each
  * project creates its own connection.
  */
 
@@ -49,8 +50,8 @@ test("estimate a cycle: confirm status, enter a start, February under both versi
   await page.getByRole("link", { name: /Bill estimate/ }).filter({ visible: true }).click();
   await expect(page).toHaveURL(new RegExp(`/connections/${connectionId}/estimate`));
   const v = visible(page);
-  await expect(v.testId("synthetic-rates-banner")).toContainText("Synthetic — not real rates");
   await expect(v.testId("estimate-refusal")).toHaveAttribute("data-reason", "needs_start");
+  await expect(page.getByTestId("synthetic-rates-banner")).toHaveCount(0);
   await v.label("Start reading date").fill("2026-01-20");
   await v.label("Meter reading at start").fill("1000");
   await v.button("Use this start").click();
@@ -78,11 +79,11 @@ test("estimate a cycle: confirm status, enter a start, February under both versi
   const cards = v.testId("version-estimate");
   await expect(cards).toHaveCount(2);
   await expect(page.getByText(/started on a day between 1 Feb 2026 and 28 Feb 2026|started on a day between 2026-02-01 and 2026-02-28/).filter({ visible: true })).toBeVisible();
-  await expect(cards.nth(0)).toContainText("SYNTHETIC-A");
+  await expect(cards.nth(0)).toContainText("CY2026-V1");
   await expect(cards.nth(0)).toContainText("In force in this period");
-  await expect(cards.nth(0).getByTestId("charges-before-taxes")).toHaveText("Rs 900.00");
-  await expect(cards.nth(1)).toContainText("SYNTHETIC-B");
-  await expect(cards.nth(1).getByTestId("charges-before-taxes")).toHaveText("Rs 1,060.00");
+  await expect(cards.nth(0).getByTestId("charges-before-taxes")).toHaveText("Rs 4,336.50");
+  await expect(cards.nth(1)).toContainText("CY2026-V2");
+  await expect(cards.nth(1).getByTestId("charges-before-taxes")).toHaveText("Rs 4,936.50");
 
   // December 2026: one version, sales tax as a separate line, what is not included, the source and the date checked.
   await addReading(page, connectionId, "2026-11-25T10:00", "2150");
@@ -90,16 +91,21 @@ test("estimate a cycle: confirm status, enter a start, February under both versi
   await v.label("Next reading date").fill("2026-12-01");
   await v.button("Show estimate").click();
   await expect(cards).toHaveCount(1);
-  await expect(cards.first().getByTestId("charges-before-taxes")).toHaveText("Rs 1,135.00");
+  await expect(cards.first().getByTestId("charges-before-taxes")).toHaveText("Rs 5,544.72");
   await expect(cards.first()).toContainText("Estimated charges before taxes");
-  await expect(cards.first().getByTestId("sales-tax-line")).toContainText("Rs 113.50");
+  await expect(cards.first()).toContainText("Fuel charges adjustment (FFCA-2026-12)");
+  await expect(cards.first()).toContainText("Quarterly tariff adjustment (QTA-Q3-CY2026)");
+  await expect(cards.first().getByTestId("sales-tax-line")).toContainText("Rs 998.05");
   await expect(cards.first().getByTestId("estimate-source")).toContainText("Rates last checked");
-  await expect(cards.first().getByTestId("estimate-source")).toContainText("SYNTHETIC TEST DATA");
-  await expect(cards.first().getByTestId("synthetic-badge")).toBeVisible();
+  await expect(cards.first().getByTestId("estimate-source")).toContainText("NEPRA decision on the Federal Government motion");
+  await expect(cards.first().getByTestId("synthetic-badge")).toHaveCount(0);
   const notIncluded = v.testId("not-included");
-  for (const item of ["Electricity duty", "PTV fee", "Debt service surcharge", "Further tax", "Fuel charges adjustment"]) {
+  for (const item of ["Electricity duty", "PTV fee", "Debt service surcharge", "Further tax"]) {
     await expect(notIncluded).toContainText(item);
   }
+  // The confirmed date is saved for this cycle (P3-10): the page keeps it without a date in the address.
+  await expect(page).not.toHaveURL(/nextReadingDate=/);
+  await expect(v.testId("next-date-saved")).toContainText("Saved for this cycle");
   await expect(v.testId("estimate-scope")).toContainText("This is not a forecast");
   await expect(page.getByText(/DRAFT|99\.00/)).toHaveCount(0);
 
@@ -112,27 +118,35 @@ test("dashboard card leads to the demo Home estimate, whose bill and readings ag
   await card.click();
   await expect(page).toHaveURL(/\/estimate$/);
   const v = visible(page);
-  await expect(v.testId("synthetic-rates-banner")).toBeVisible();
+  await expect(page.getByTestId("synthetic-rates-banner")).toHaveCount(0);
   // The cycle starts at the last demo bill's printed reading, and the demo readings after it are higher.
   await expect(v.testId("cycle-summary")).toContainText("Present reading on your");
   await expect(page.getByText(/do not agree/).filter({ visible: true })).toHaveCount(0);
-  await v.button("Show estimate").click();
-  // The demo seed follows the real date, so the result depends on the run date: an estimate while the synthetic
+  // Desktop and mobile share the server, so the date may already be saved from the other project's run.
+  await v.button(/Show estimate|Update estimate/).click();
+  // The demo seed follows the real date, so the result depends on the run date: an estimate while an approved
   // tariff covers the cycle, or the "no approved tariff" refusal after it. Never a reading conflict.
   await expect(v.testId("estimate-result").or(v.testId("estimate-refusal"))).toBeVisible();
   await expect(v.testId("estimate-refusal").filter({ hasText: /do not agree/ })).toHaveCount(0);
+  // P3-10: once saved, the dashboard shows the forecast for this cycle (when enough days are measured).
+  if (await v.testId("next-date-saved").count()) {
+    await page.goto("/dashboard");
+    await expect(page.getByTestId("dashboard-forecast").or(page.getByText(/units so far/)).first()).toBeVisible();
+    await expect(page.getByText(/Confirm your next reading date/)).toHaveCount(0);
+  }
 });
 
-test("tariffs page is read-only reference with sources, peak hours and the synthetic warning", async ({ page }) => {
+test("tariffs page is read-only reference with approved rates, sources, approval and exemptions", async ({ page }) => {
   await signIn(page);
   await page.goto("/tariffs");
   const v = visible(page);
-  await expect(v.testId("synthetic-rates-banner")).toBeVisible();
+  await expect(page.getByTestId("synthetic-rates-banner")).toHaveCount(0);
   const versions = v.testId("tariff-version");
-  await expect(versions.first()).toContainText("SYNTHETIC-B");
-  await expect(versions.first()).toContainText("Exact start unknown");
-  await expect(versions.first().getByTestId("peak-hours")).toContainText("for information only");
-  await expect(page.getByText(/SYNTHETIC-DRAFT|99\.00/)).toHaveCount(0);
+  await expect(versions.filter({ hasText: "CY2026-V2" }).first()).toContainText("Exact start unknown");
+  await expect(versions.first().getByTestId("tariff-approval")).toContainText("approved by owner via prompt, verified by agent");
+  await expect(page.locator(`a[href^="https://nepra.org.pk/"]`).first()).toBeAttached();
+  await expect(v.testId("adjustment-unconfirmed").first()).toContainText("lifeline consumers");
+  await expect(page.getByText(/SYNTHETIC|V3/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /save|edit|delete/i }).filter({ visible: true })).toHaveCount(0);
   await page.getByRole("link", { name: "TESCO" }).filter({ visible: true }).click();
   await expect(page.getByText(/Not applied for TESCO/).filter({ visible: true })).toBeVisible();

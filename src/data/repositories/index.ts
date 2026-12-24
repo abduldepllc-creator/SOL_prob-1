@@ -4,6 +4,7 @@ import type { BudgetRepository } from "./budget-repository";
 import type { ConnectionRepository } from "./connection-repository";
 import type { DocumentRepository } from "./document-repository";
 import type { MeterRepository } from "./meter-repository";
+import type { NextReadingDateRepository } from "./next-reading-repository";
 import type { ProfileRepository } from "./profile-repository";
 import type { ReadingRepository } from "./reading-repository";
 import type { ProviderRepository, TariffCategoryRepository, TariffRepository } from "./reference-repositories";
@@ -17,6 +18,7 @@ export type {
   ReadingRepository,
   ConnectionRepository,
   MeterRepository,
+  NextReadingDateRepository,
   ProfileRepository,
   ProviderRepository,
   TariffCategoryRepository,
@@ -36,4 +38,5 @@ export interface Repositories {
   bills: BillRepository;
   documents: DocumentRepository;
   budgets: BudgetRepository;
+  nextReadings: NextReadingDateRepository;
 }

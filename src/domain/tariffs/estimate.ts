@@ -21,6 +21,7 @@ import {
 } from "./arithmetic";
 import type {
   TariffAdjustment,
+  TariffAdjustmentExemption,
   TariffAdjustmentKind,
   TariffCharge,
   TariffData,
@@ -387,6 +388,40 @@ function adjustmentApplies(a: TariffAdjustment, providerId: string, month: Month
   return a.status === "approved" && a.providerIds.includes(providerId) && a.billingMonthFrom <= month && month <= a.billingMonthTo;
 }
 
+/** The exemption groups a connection belongs to (lifeline counts only for a non-time-of-use estimate). */
+function exemptionGroups(connection: Pick<EstimateInput["connection"], "residentialStatus" | "isPrepaid">, tou: boolean): TariffAdjustmentExemption[] {
+  const groups: TariffAdjustmentExemption[] = [];
+  if (!tou && connection.residentialStatus === "lifeline") groups.push("lifeline");
+  if (connection.isPrepaid) groups.push("prepaid");
+  return groups;
+}
+
+/**
+ * Whether an adjustment is charged to this connection: "exempt" when the
+ * source exempts one of its groups, "unconfirmed" when no official source
+ * settles it for one of its groups (listed as not included, never charged and
+ * never shown as zero), otherwise "charged".
+ */
+export function adjustmentTreatment(
+  a: Pick<TariffAdjustment, "exemptions" | "unconfirmedExemptions">,
+  connection: Pick<EstimateInput["connection"], "residentialStatus" | "isPrepaid">,
+  tou: boolean,
+): { treatment: "charged" | "exempt" | "unconfirmed"; group: TariffAdjustmentExemption | null } {
+  const groups = exemptionGroups(connection, tou);
+  const exempt = groups.find((g) => a.exemptions.includes(g));
+  if (exempt) return { treatment: "exempt", group: exempt };
+  const unconfirmed = groups.find((g) => a.unconfirmedExemptions.includes(g));
+  if (unconfirmed) return { treatment: "unconfirmed", group: unconfirmed };
+  return { treatment: "charged", group: null };
+}
+
+const GROUP_LABELS: Record<TariffAdjustmentExemption, string> = {
+  lifeline: "lifeline consumers",
+  prepaid: "prepaid consumers",
+  ev_charging: "EV charging stations",
+  incremental_package: "incremental package units",
+};
+
 const rupees = (paisa: number) => formatPaisa(toPaisa(paisa), { showPaisa: true });
 
 /** Units billed in the period: total, or peak and off-peak. */
@@ -405,6 +440,8 @@ interface Context {
   long: boolean;
   /** Null when approved tariffs cover the whole period. */
   share: { days: number; ofDays: number } | null;
+  /** Items a version could not calculate (listed as not included), by code. */
+  extraNotIncluded: Map<string, NotIncludedItem>;
 }
 
 /** One version's estimate for the given billed units. */
@@ -477,19 +514,26 @@ function estimateVersion(ctx: Context, candidate: Candidate, billed: Billed, car
         break;
       }
     }
-  } else if (!tou && c.residentialStatus !== "lifeline") {
+  } else if (!tou) {
+    // "Under tariff A-1, there shall be minimum monthly customer charge ... For consumers where monthly
+    // Fixed charges are applicable, no minimum charges shall be applicable" — lifeline included.
     const minimum = c.meterType === "single_phase" ? version.minimumChargeSinglePhase : version.minimumChargeThreePhase;
-    if (minimum === null) return unavailable("tariff_incomplete", `The approved tariff ${version.code} has no minimum charge.`);
     const energyPaisa = lines.reduce((s, l) => s + l.amountPaisa, 0);
-    const minimumPaisa = toPaisaRounded(mustScaled(minimum));
-    if (energyPaisa < minimumPaisa) {
+    const minimumPaisa = minimum === null ? null : toPaisaRounded(mustScaled(minimum));
+    if (minimumPaisa === null) {
+      ctx.extraNotIncluded.set("MINIMUM_CHARGE", {
+        code: "MINIMUM_CHARGE",
+        label: "Minimum monthly charge",
+        reason: `Not included: its amount under ${version.code} could not be verified from an official copy. It applies only where no fixed charge applies, when the energy charge is below it.`,
+      });
+    } else if (energyPaisa < minimumPaisa) {
       derived.add("minimum_charge_as_floor");
       lines.push({
         kind: "minimum",
         label: "Minimum monthly charge (top-up)",
         quantity: "1",
         unit: "month",
-        rate: format(roundTo(mustScaled(minimum), 2)),
+        rate: format(roundTo(mustScaled(minimum!), 2)),
         amountPaisa: minimumPaisa - energyPaisa,
         derived: "minimum_charge_as_floor",
       });
@@ -500,8 +544,15 @@ function estimateVersion(ctx: Context, candidate: Candidate, billed: Billed, car
   for (const kind of Object.keys(ADJUSTMENT_LABELS) as TariffAdjustmentKind[]) {
     const applicable = data.adjustments.filter((a) => a.kind === kind && adjustmentApplies(a, input.providerId, input.billingMonth));
     for (const a of applicable) {
-      const exempt = !tou && c.residentialStatus === "lifeline" && a.exemptions.includes("lifeline");
-      if (!exempt) lines.push(line("adjustment", `${ADJUSTMENT_LABELS[kind]} (${a.code})`, billed.sum, "kWh", a.rate));
+      const { treatment, group } = adjustmentTreatment(a, c, tou);
+      if (treatment === "charged") lines.push(line("adjustment", `${ADJUSTMENT_LABELS[kind]} (${a.code})`, billed.sum, "kWh", a.rate));
+      if (treatment === "unconfirmed" && group) {
+        ctx.extraNotIncluded.set(`${kind}:${a.code}`, {
+          code: `${kind}:${a.code}`,
+          label: `${ADJUSTMENT_LABELS[kind]} (${a.code})`,
+          reason: `Not included: no official source confirms whether ${GROUP_LABELS[group]} pay it in this billing month.`,
+        });
+      }
     }
   }
 
@@ -513,6 +564,18 @@ function estimateVersion(ctx: Context, candidate: Candidate, billed: Billed, car
       share,
       amountPaisa: Number(mulDivRound(int(l.amountPaisa), int(share.days), int(share.ofDays), 0).v),
     }));
+  }
+
+  // A version that replaced a withdrawn one (e.g. notified mid-month but backdated): say so.
+  if (version.replacesVersionCode) {
+    const source = sourceOf(data, version.sourceId);
+    const notified = source?.notificationDate ?? null;
+    const backdated = notified !== null && notified > version.effectiveFrom;
+    notes.push(
+      `${version.code} replaced ${version.replacesVersionCode}` +
+        (backdated ? `: it was notified on ${formatDayKey(notified)} and applies from ${formatDayKey(version.effectiveFrom)}` : "") +
+        ". Estimates for these dates were recalculated with it.",
+    );
   }
 
   const chargesBeforeTaxesPaisa = lines.reduce((s, l) => s + l.amountPaisa, 0);
@@ -640,7 +703,7 @@ export function estimateBill(dataIn: TariffData, input: EstimateInput): Estimate
 
   // --- Per version ---------------------------------------------------------------
   const share = coverage.coveredDays < periodDays ? { days: coverage.coveredDays, ofDays: periodDays } : null;
-  const ctx: Context = { data, input, load, tou, long, share };
+  const ctx: Context = { data, input, load, tou, long, share, extraNotIncluded: new Map() };
   const estimates: VersionEstimate[] = [];
   for (const candidate of candidates) {
     const estimate = estimateVersion(ctx, candidate, billed, carried);
@@ -665,6 +728,7 @@ export function estimateBill(dataIn: TariffData, input: EstimateInput): Estimate
   }
 
   const notIncluded = notIncludedFor(data, input);
+  notIncluded.push(...ctx.extraNotIncluded.values());
   for (const gap of coverage.missing) {
     notIncluded.unshift({
       code: `UNCOVERED_${gap.from}`,

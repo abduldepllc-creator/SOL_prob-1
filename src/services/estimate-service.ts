@@ -31,7 +31,7 @@ import { err, ok, type Result } from "@/types/result";
  * change the total sharply, so the charges are never scaled from one figure.
  */
 export interface EstimateServiceDependencies {
-  repos: Pick<Repositories, "connections" | "meters" | "tariffCategories" | "tariffs" | "bills" | "readings" | "providers">;
+  repos: Pick<Repositories, "connections" | "meters" | "tariffCategories" | "tariffs" | "bills" | "readings" | "providers" | "nextReadings">;
   /** Current time (ms). Injected for tests. */
   now?: () => number;
   /** Defaults to process.env.NODE_ENV === "production". */
@@ -90,6 +90,8 @@ export type CycleView = CycleBase &
         start: CycleStart;
         usage: CycleUsage;
         nextReadingDate: DateKey;
+        /** True when this date is the one saved for the cycle (shown on the dashboard until a new bill starts a new cycle). */
+        nextReadingDateSaved: boolean;
         billingMonth: MonthKey;
         outcome: EstimateOutcome;
       }
@@ -320,8 +322,11 @@ export function createEstimateService({ repos, now = Date.now, isProduction = ()
       const usage: CycleUsage = { latest: latestInfo, units, totalUnits, days: daysBetween(start.date, latestInfo.date) };
 
       // --- Next reading date (confirmed by the user) -------------------------------------
+      // A date in the request (a page link) overrides the saved one without saving it.
       const suggested = [addDays(start.date, 30), addDays(latestInfo.date, 1)].sort().at(-1)!;
-      const next = request.nextReadingDate?.trim();
+      const saved = await repos.nextReadings.get(userId, connectionId);
+      const savedDate = saved && saved.cycleStart === start.date ? saved.nextReadingDate : null;
+      const next = request.nextReadingDate?.trim() || savedDate || undefined;
       if (!next) return ok({ ...base, state: "needs_next_date", start, usage, suggestedNextReadingDate: suggested, error: null });
       const nextError = !isDateKey(next)
         ? "Enter the next reading date as a date."
@@ -335,7 +340,34 @@ export function createEstimateService({ repos, now = Date.now, isProduction = ()
       const billingMonth = toMonthKey(next);
       const outcome = await run(userId, connectionId, meter, { period: { start: start.date, end: latestInfo.date }, billingMonth, units, mdiKw: null });
       if (!outcome.ok) return outcome;
-      return ok({ ...base, state: "estimate", start, usage, nextReadingDate: next, billingMonth, outcome: outcome.value });
+      return ok({ ...base, state: "estimate", start, usage, nextReadingDate: next, nextReadingDateSaved: next === savedDate, billingMonth, outcome: outcome.value });
+    },
+
+    /**
+     * Saves the next reading date the user confirmed, for the connection's
+     * current cycle. It is checked exactly like a date on the estimate screen
+     * and saved only when the cycle can use it (state "estimate"); otherwise
+     * nothing is saved and the view says why.
+     */
+    async saveNextReadingDate(userId: string, connectionId: string, request: CycleRequest): Promise<Result<{ view: CycleView; saved: boolean }>> {
+      if (!request.nextReadingDate?.trim()) {
+        return err("VALIDATION", "Enter the next reading date.", { nextReadingDate: ["Enter the next reading date."] });
+      }
+      const view = await service.currentCycle(userId, connectionId, request);
+      if (!view.ok) return view;
+      if (view.value.state !== "estimate") return ok({ view: view.value, saved: false });
+      const savedRow = await repos.nextReadings.save(userId, connectionId, view.value.start.date, view.value.nextReadingDate);
+      if (!savedRow.ok) return savedRow;
+      return ok({ view: { ...view.value, nextReadingDateSaved: true }, saved: true });
+    },
+
+    /** Removes the saved next reading date of the user's connection. */
+    async clearNextReadingDate(userId: string, connectionId: string): Promise<Result<true>> {
+      if (!UUID.test(connectionId)) return err("NOT_FOUND", "Connection not found.");
+      const connection = await repos.connections.getById(userId, connectionId);
+      if (!connection.ok) return connection;
+      const cleared = await repos.nextReadings.clear(userId, connectionId);
+      return cleared.ok || cleared.error.code === "NOT_FOUND" ? ok(true) : cleared;
     },
 
     /**

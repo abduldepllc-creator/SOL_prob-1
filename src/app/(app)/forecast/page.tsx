@@ -64,11 +64,11 @@ async function Forecast({ searchParams }: { searchParams: Promise<Query> }) {
           <ForecastInsufficient forecast={forecast} connectionId={selected.id} />
         </>
       ) : cycle.state !== "estimate" ? (
-        <CycleStates view={cycle} query={query} hidden={hidden} submitLabel="Show forecast" />
+        <CycleStates view={cycle} query={query} hidden={hidden} page="forecast" submitLabel="Show forecast" />
       ) : (
         <>
           <CycleSummary view={cycle} />
-          <NextDateForm view={cycle} value={cycle.nextReadingDate} error={null} hidden={hidden} submitLabel="Update forecast" />
+          <NextDateForm view={cycle} value={cycle.nextReadingDate} error={null} page="forecast" submitLabel="Update forecast" />
           <p className="text-sm text-muted-foreground" data-testid="forecast-scope">
             Forecast for the whole cycle, from {formatDate(cycle.start.date)} to your next reading date, {formatDate(cycle.nextReadingDate)}, billed in{" "}
             {monthLabel(cycle.billingMonth)}. Units come first; charges are “Estimated charges before taxes” for each figure. Neither is a bill total.

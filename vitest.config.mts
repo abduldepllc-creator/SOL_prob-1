@@ -15,5 +15,7 @@ export default defineConfig({
     environment: "node",
     include: ["tests/unit/**/*.test.ts"],
     restoreMocks: true,
+    // Unit tests run on the synthetic tariff data unless a test passes the approved rows explicitly.
+    env: { MOCK_TARIFF_DATA: "synthetic" },
   },
 });

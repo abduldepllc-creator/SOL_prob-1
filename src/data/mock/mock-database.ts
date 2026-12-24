@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 
 import type { OcrExtractionRecord } from "@/domain/bills/extraction";
 import type { BillRecord } from "@/domain/bills/types";
+import type { NextReadingDateRecord } from "@/data/repositories/next-reading-repository";
 import type { UnitBudgetRecord } from "@/domain/budget/types";
 import type { ConnectionRecord, MeterRecord } from "@/domain/connections/types";
 import type { DocumentRecord } from "@/domain/files/types";
@@ -46,8 +47,9 @@ import type { MeterReadingRecord, MeterSettingCorrectionRecord } from "@/domain/
  *   3 — Phase 2 (readings, bills, documents, OCR metadata, setting corrections)
  *   4 — Phase 3 (connection residential status / prepaid / net metering, bill MDI)
  *   5 — Phase 3 (unit budgets)
+ *   6 — Phase 3 (saved next reading dates)
  */
-export const MOCK_SCHEMA_VERSION = 5;
+export const MOCK_SCHEMA_VERSION = 6;
 
 /** Mock-only user record (Supabase Auth owns this table in production). */
 export interface MockUserRecord {
@@ -72,6 +74,7 @@ export interface MockDatabaseState {
   documents: DocumentRecord[];
   ocrExtractions: OcrExtractionRecord[];
   unitBudgets: UnitBudgetRecord[];
+  nextReadingDates: NextReadingDateRecord[];
 }
 
 export interface MockDatabase {
@@ -123,7 +126,8 @@ function isMockState(value: unknown): value is MockDatabaseState {
     Array.isArray(v.bills) &&
     Array.isArray(v.documents) &&
     Array.isArray(v.ocrExtractions) &&
-    Array.isArray(v.unitBudgets)
+    Array.isArray(v.unitBudgets) &&
+    Array.isArray(v.nextReadingDates)
   );
 }
 
