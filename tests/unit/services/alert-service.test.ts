@@ -320,4 +320,13 @@ describe("alert service: Asia/Karachi midnight", () => {
     t.clock.now = Date.parse("2026-12-24T19:00:00Z");
     expect(groupOf(value(await t.alerts.list(demo.id)).groups, t.connectionId)?.alerts[0].title).toBe("The bill’s due date has passed");
   });
+
+  it("a passed due date stops showing 14 days after it, at Karachi midnight", async () => {
+    const t = await setup();
+    await t.bill("2026-11-24", "", "1000", "2026-12-24");
+    t.clock.now = Date.parse("2027-01-06T18:59:59Z"); // 6 Jan, 23:59:59 in Karachi: 13 days after
+    expect(groupOf(value(await t.alerts.list(demo.id)).groups, t.connectionId)?.alerts[0].title).toBe("The bill’s due date has passed");
+    t.clock.now = Date.parse("2027-01-06T19:00:00Z"); // 7 Jan in Karachi: 14 days after
+    expect(groupOf(value(await t.alerts.list(demo.id)).groups, t.connectionId)).toBeUndefined();
+  });
 });

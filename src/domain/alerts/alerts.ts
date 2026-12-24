@@ -127,7 +127,8 @@ function billDue(f: AlertFacts): Alert | null {
   const bill = f.lastBill;
   if (!bill?.dueDate) return null;
   const days = daysBetween(f.today, bill.dueDate);
-  if (days > LIMITS.daysBefore) return null;
+  // Not shown before the window opens, nor once the due date is `hidePassedDueAfterDays` or more days past.
+  if (days > LIMITS.daysBefore || -days >= LIMITS.hidePassedDueAfterDays) return null;
   const name = `${monthName(bill.billingMonth)} bill`;
   const amount = bill.amountPayablePaisa !== null ? ` (${rupees(bill.amountPayablePaisa)} within the due date)` : "";
   const after = bill.amountAfterDueDatePaisa !== null ? `the bill shows ${rupees(bill.amountAfterDueDatePaisa)} after the due date` : "the amount after the due date printed on the bill may apply";

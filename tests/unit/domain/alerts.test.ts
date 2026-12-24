@@ -27,7 +27,7 @@ const one = (f: AlertFacts, type: Alert["type"]) => connectionAlerts(f).find((a)
 
 describe("alerts: the owner's limits", () => {
   it("uses the limits in owner-settings.ts", () => {
-    expect(OWNER_SETTINGS.alerts).toMatchObject({ daysBefore: 3, increasePercent: 20, nearLimitPercent: 10, maxReturnsAfterDismiss: 1 });
+    expect(OWNER_SETTINGS.alerts).toMatchObject({ daysBefore: 3, increasePercent: 20, nearLimitPercent: 10, maxReturnsAfterDismiss: 1, hidePassedDueAfterDays: 14 });
     expect(OWNER_SETTINGS.alerts.forecastChange).toMatchObject({ percent: 10, minimumUnits: 20, orNewSlab: true, atMostEveryDays: 7 });
   });
 
@@ -88,7 +88,19 @@ describe("alerts: bill due within 3 days, or its due date has passed", () => {
     expect(at("2026-12-27")).toMatchObject({ severity: 1, title: "Bill due in 3 days", key: "bill_due:b1" });
     expect(at("2026-12-30")).toMatchObject({ severity: 2, title: "Bill due today" });
     expect(at("2026-12-31")).toMatchObject({ severity: 3, title: "The bill’s due date has passed" });
-    expect(at("2027-01-20")?.severity).toBe(3);
+    expect(at("2027-01-12")?.severity).toBe(3); // 13 days after
+  });
+
+  it("a passed due date is hidden 14 days after the due date", () => {
+    expect(at("2027-01-12")).toMatchObject({ severity: 3 }); // 13 days after 30 December
+    expect(at("2027-01-13")).toBeUndefined(); // 14 days after
+    expect(at("2027-03-01")).toBeUndefined();
+  });
+
+  it("the 14-day limit changes at Karachi midnight", () => {
+    // 2027-01-12T19:00:00Z is midnight starting 13 January in Karachi.
+    expect(one(facts({ today: toDateKey(Date.parse("2027-01-12T18:59:59Z")) }), "bill_due")?.severity).toBe(3);
+    expect(one(facts({ today: toDateKey(Date.parse("2027-01-12T19:00:00Z")) }), "bill_due")).toBeUndefined();
   });
 
   it("never says unpaid: payment is not recorded", () => {

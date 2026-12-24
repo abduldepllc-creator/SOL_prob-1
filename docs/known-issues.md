@@ -117,7 +117,7 @@ cannot prove the following:
 
 | # | Item |
 |---|---|
-| P4C-1 | BijliWise does not record payments, so a bill whose due date has passed shows "The bill’s due date has passed" until it is dismissed or a newer bill is saved. It never says "unpaid". |
+| P4C-1 | BijliWise does not record payments, so a bill whose due date has passed shows "The bill’s due date has passed" until it is dismissed, a newer bill is saved, or 14 days after the due date (`hidePassedDueAfterDays`). It never says "unpaid". |
 | P4C-2 | The meter reading alert uses the next reading date the user confirmed or, if none, the date suggested from past bills' reading dates; with neither, there is no reading alert. |
 | P4C-3 | The menu count is worked out when a page loads. It follows a dismissal at once, and other changes (a new bill or reading) on the next page load. Client-side navigation can keep the shared menu as it was until then. |
 | P4C-4 | Limit alerts are for standard meters with a confirmed status; time-of-use homes get no slab or limit alerts. A slab limit counts only when the last bill was at or below it. |
