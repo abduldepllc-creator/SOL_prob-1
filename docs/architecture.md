@@ -34,7 +34,7 @@ src/
     layout/               Sidebar, mobile nav, header, user menu, page header
     dashboard/            Stat card, setup checklist, recent activity
     charts/               UsageChart (Recharts): estimated usage, gaps shown as "no data", table view
-    feedback/             Empty / error / loading states, illustrative labels, coming soon, memory-mode notice
+    feedback/             Empty / error / loading states, illustrative labels, memory-mode notice
     forms/                Accessible form field wrapper, unique field ids (useFieldIds), native select
     brand/                Logo
   modules/
@@ -168,7 +168,7 @@ remains reserved for demo content in later phases.
 - `services.budgets` (`view`, `active`, `set`, `end`) checks the signed-in user on every call; another user's
   connection is "not found". `budgetStatus` (`src/domain/budget/budget.ts`) is pure. Units only.
 - Repository `budgets` (`budget-repository.ts`), mock `mock-budget-repository.ts`, table `unit_budgets` (0017).
-- The mock schema version is **6** (round 5 added saved next reading dates). A local mock database from an earlier
+- The mock schema version is **7** (round 5 added saved next reading dates; Phase 4C added alert dismissals). A local mock database from an earlier
   round is refused at startup: run `npm run mock:reset` with the dev server stopped.
 
 ## Bill investigator (Phase 4A)
