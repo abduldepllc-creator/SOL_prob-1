@@ -185,6 +185,18 @@ remains reserved for demo content in later phases.
 - New bill field `readingEstimated` (migration 0021): mock bills saved before it read as "not answered" (no mock schema
   change).
 
+## Usage simulator (Phase 4B)
+
+- `/simulator` (`?connection=<id>`, and the typed change in the address: `go=1&quantity=…&watts=…&hours=…&days=…`,
+  "after" values with a `2` suffix, `peak`/`offPeak` for time-of-use meters). A plain GET form: nothing is saved and
+  there is no table. Phone first: starting point, change form, units table, slab and status notes, rupee change, not
+  included, "How it works".
+- `src/domain/simulator/simulate.ts` is pure: parsing and limits, exact units (BigInt hundredths), before/after per
+  starting figure, slab crossings, status notes.
+- `services.simulator.view` checks the signed-in user, takes the starting point from `estimates.forecastCycle` (else the
+  newest usable bill) and prices before and after with `estimates.estimate`, so the same tariff rules, refusals and
+  "not included" list apply. Method and worked examples: [phase-4-plan.md](phase-4-plan.md).
+
 ## Adding a feature in a later phase
 
 1. Domain types and pure logic go in `src/domain/<feature>/`, with unit tests.

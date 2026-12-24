@@ -153,7 +153,7 @@ const unavailable = (reason: Extract<EstimateOutcome, { status: "unavailable" }>
 });
 
 /** Whether one meter was in place on every day of [start, end] (its closing reading may be dated its removal day). */
-function meterCovers(meter: MeterRecord, start: string, end: string): boolean {
+export function meterCovers(meter: MeterRecord, start: string, end: string): boolean {
   return (meter.installedAt === null || meter.installedAt <= start) && (meter.removedAt === null || end <= meter.removedAt);
 }
 
@@ -547,7 +547,7 @@ export function createEstimateService({ repos, now = Date.now, isProduction = ()
 export type EstimateService = ReturnType<typeof createEstimateService>;
 
 /** Units from the bill: ToU registers for a ToU meter; otherwise units billed, or the total register. */
-function unitsFromBill(bill: BillRecord, meter: MeterRecord): EstimateInput["units"] | null {
+export function unitsFromBill(bill: BillRecord, meter: MeterRecord): EstimateInput["units"] | null {
   const multiplier = mustScaled(meter.multiplier);
   const consumed = (register: "total" | "peak" | "off_peak"): Scaled | null => {
     const r = bill.registers.find((x) => x.register === register);

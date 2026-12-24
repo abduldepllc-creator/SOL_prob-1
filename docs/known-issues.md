@@ -100,3 +100,14 @@ cannot prove the following:
 | P4-4 | ~~Different starting reading and own readings shown as information only.~~ Resolved 2026-12-25 (decisions 3a and 3b): both are now "worth checking" within the owner's limits. |
 | P4-5 | Own readings are compared with the bill only on the bill's own reading dates (same day, Pakistan time). A reading a day earlier or later is not compared. |
 | P4-6 | The demo bills' energy line is the demo units × an illustrative Rs 35 (not a tariff), so the demo split reads sensibly. The demo Home bill that spans the meter replacement bills the new meter only, which the page explains. |
+
+## Phase 4B (usage simulator) — open items
+
+| # | Item |
+|---|---|
+| P4B-1 | No typical watts are shown: no reliable source could be confirmed (the US DOE page returned "not found" on 2026-12-25). The user types the watts from the label. |
+| P4B-2 | One appliance at a time. Several changes at once are not combined. |
+| P4B-3 | Peak hours are not checked against the tariff's peak window (approved data has no peak periods), only that peak plus off-peak is at most 24. |
+| P4B-4 | For a period longer than a month, the estimate bills a month's share and moves the rest to the next bill (existing rule); the page says the change is for this bill's share. |
+| P4B-5 | The MDI is not known, so a time-of-use fixed charge is "at least" and counted the same before and after; a change that alters the MDI is not reflected. |
+| P4B-6 | A protected home going above 200 units may lose protected status in later months under the tariff terms; the simulator only applies this month's existing rule and does not predict later months. |

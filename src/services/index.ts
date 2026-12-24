@@ -15,6 +15,7 @@ import { createEstimateService } from "./estimate-service";
 import { createInvestigatorService } from "./investigator-service";
 import { createProfileService } from "./profile-service";
 import { createReadingService } from "./reading-service";
+import { createSimulatorService } from "./simulator-service";
 import { createUsageService } from "./usage-service";
 
 /**
@@ -44,6 +45,7 @@ function buildServices() {
     bills: createBillService({ repos, protector, documents }),
     usage,
     investigator: createInvestigatorService({ repos }),
+    simulator: createSimulatorService({ repos, estimates }),
     dashboard: createDashboardService({ repos, connections, usage }),
   };
 }

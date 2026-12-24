@@ -7,7 +7,7 @@ electricity bills from monthly surprises into manageable, predictable household 
 Households track meter readings between bills, forecast the next bill before it arrives,
 manage an electricity budget and understand why a bill changed.
 
-> **Status: Phase 3 complete; Phase 4A (bill investigator) in review.** The app runs
+> **Status: Phase 3 complete; Phase 4A (bill investigator) merged; Phase 4B (usage simulator) in review.** The app runs
 > entirely on local mock data with demo authentication. Demo connections, readings and bills are
 > labelled "(Demo)"; every calculated amount is labelled **Estimated**.
 >
