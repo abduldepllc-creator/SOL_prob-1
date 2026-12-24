@@ -214,6 +214,7 @@ describe("mock repository writes when saving fails (audit I5)", () => {
       mode: "file",
       read: (fn) => realDb.read(fn),
       transaction: () => Promise.reject(new MockDatabaseError("disk full")),
+      resetToSeed: () => Promise.reject(new MockDatabaseError("not in tests")),
     };
     const errors: string[] = [];
     const repos = createMockRepositories({

@@ -196,6 +196,11 @@ remains reserved for demo content in later phases.
 - `services.simulator.view` checks the signed-in user, takes the starting point from `estimates.forecastCycle` (else the
   newest usable bill) and prices before and after with `estimates.estimate`, so the same tariff rules, refusals and
   "not included" list apply. Method and worked examples: [phase-4-plan.md](phase-4-plan.md).
+- Time-of-use homes see the provider's peak hours next to the hours boxes, from `src/data/reference/peak-hours.ts`
+  (sourced in docs/tariff-review-2026.md §0b; display only).
+- End-to-end tests start each test from fresh demo data: `tests/e2e/fixtures.ts` calls `POST /api/test/reset`, which
+  resets the in-memory mock database only when `E2E_TEST_RESET=1` (set by `playwright.config.ts`), the mock adapter runs
+  in memory, and it is not production. Otherwise the route answers 404.
 
 ## Adding a feature in a later phase
 

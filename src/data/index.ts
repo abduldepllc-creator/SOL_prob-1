@@ -5,6 +5,7 @@ import { createCookieSessionStore } from "@/data/mock/cookie-session-store";
 import { createMockDatabase, type MockDatabase } from "@/data/mock/mock-database";
 import { createMockRepositories } from "@/data/mock/mock-repositories";
 import { createDemoSeed } from "@/data/mock/seed";
+import { isTestResetAllowed } from "@/data/mock/test-reset";
 import type { Repositories } from "@/data/repositories";
 import type { FileStorage } from "@/data/storage/file-storage";
 import { createMockFileStorage } from "@/data/storage/mock-file-storage";
@@ -96,6 +97,18 @@ export function getRepositories(): Repositories {
 /** Prepares the active adapter at startup (loads or seeds the mock database). */
 export async function initializeDataLayer(): Promise<void> {
   if (getServerEnv().dataAdapter === "mock") await getMockDatabase().read(() => null);
+}
+
+/**
+ * End-to-end tests only: puts the in-memory demo data back to the fresh seed. Allowed only when every one of these
+ * holds: the mock adapter, MOCK_DB_PERSISTENCE=memory, E2E_TEST_RESET=1 (set by playwright.config.ts) and not
+ * production. Returns false (and changes nothing) otherwise.
+ */
+export async function resetMockDataForTests(): Promise<boolean> {
+  const env = getServerEnv();
+  if (!isTestResetAllowed(env, process.env.E2E_TEST_RESET)) return false;
+  await getMockDatabase().resetToSeed();
+  return true;
 }
 
 export function isMockAdapter(): boolean {

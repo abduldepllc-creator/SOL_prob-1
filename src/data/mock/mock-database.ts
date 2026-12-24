@@ -82,6 +82,11 @@ export interface MockDatabase {
   transaction<T>(fn: (draft: MockDatabaseState) => T): Promise<T>;
   /** Persistence mode, fixed when the database is created. */
   readonly mode: "file" | "memory";
+  /**
+   * Memory mode only: replaces every record with a fresh demo seed (used by the end-to-end tests so each test starts
+   * from the same data). Refused in file mode, where `npm run mock:reset` is the way to start again.
+   */
+  resetToSeed(): Promise<void>;
 }
 
 export interface MockDatabaseFileSystem {
@@ -273,6 +278,12 @@ export function createMockDatabase(options: MockDatabaseOptions): MockDatabase {
         await persist(draft); // throws -> the draft is discarded (rollback)
         state = draft;
         return structuredClone(result);
+      });
+    },
+    resetToSeed() {
+      return enqueue(async () => {
+        if (mode !== "memory") throw new MockDatabaseError(`Only an in-memory mock database can be reset while running. ${RESET_HINT}`);
+        state = options.seed();
       });
     },
   };

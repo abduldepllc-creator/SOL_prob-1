@@ -1,5 +1,4 @@
-import { expect, test } from "@playwright/test";
-
+import { expect, test } from "./fixtures";
 import { DEMO, signIn } from "./helpers";
 
 test("protected pages redirect to login when signed out", async ({ page }) => {

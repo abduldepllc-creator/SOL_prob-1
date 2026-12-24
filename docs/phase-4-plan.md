@@ -222,8 +222,9 @@ simple words that a fridge switches on and off and an inverter AC slows down, so
 4. Rupees: the estimate engine prices the before units and the after units for the same period and billing month, with
    the connection's status unchanged. Change = before − after, per tariff version. Units only, with the reason, when
    either side is refused, there is no approved tariff, tariffs do not cover every day, the period start is unknown, or
-   an "at least" line differs before and after. A time-of-use fixed charge without an MDI is "at least" on both sides
-   and the same, so the change is shown and marked "at least".
+   an "at least" line differs before and after. A time-of-use fixed charge without an MDI makes both **totals** "at
+   least" figures; that charge is the same on both sides, so the change (their difference) is shown as it is. "At least"
+   describes the totals only, never the change.
 5. Slab crossings: before ≤ limit < after (up) or after ≤ limit < before (down), for each figure, from the approved
    tariff in force on the period's last day. Protected limits at 200 or more are covered by the status note instead.
 6. Status notes: one month at 200 units or less does not make a home protected; one month at 100 units or less does not

@@ -69,7 +69,7 @@ async function Simulator({ searchParams }: { searchParams: Promise<Query> }) {
     <div className="space-y-6">
       {nav}
       <StartCard start={view.start} synthetic={view.synthetic} />
-      <ChangeForm connectionId={view.connection.id} start={view.start} raw={raw} errors={errors} />
+      <ChangeForm connectionId={view.connection.id} start={view.start} raw={raw} errors={errors} peakHours={view.peakHours} />
       {view.result?.status === "ok" ? <SimulationResultView result={view.result} synthetic={view.synthetic} name={raw.name?.trim() || "Appliance"} /> : null}
       <SimulatorMethod />
     </div>

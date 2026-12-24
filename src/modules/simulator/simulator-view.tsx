@@ -2,6 +2,7 @@ import { FormAlert, FormField, fieldA11y } from "@/components/forms/form-field";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import type { PeakHoursInfo } from "@/data/reference/peak-hours";
 import type { MeteringMode } from "@/domain/connections/types";
 import type { RawChange, SimErrors, SimField, SimUnits, StartScenario } from "@/domain/simulator/simulate";
 import { formatDate } from "@/lib/utils/format";
@@ -148,16 +149,43 @@ function UseFields({ side, raw, errors, meteringMode, maxDays }: { side: "now" |
   );
 }
 
+/** The provider's peak hours, next to the hours boxes. Information only: no advice. */
+function PeakHoursNote({ info }: { info: PeakHoursInfo | null }) {
+  return (
+    <div className="rounded-lg border bg-muted/40 p-3 text-[0.8125rem]" data-testid="sim-peak-hours">
+      {info ? (
+        <>
+          <p className="font-medium">Your provider’s peak hours</p>
+          <ul className="mt-1 space-y-0.5">
+            {info.periods.map((p) => (
+              <li key={p.months}>
+                {p.months}: {p.hours}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-muted-foreground">
+            Off-peak is the rest of the day. {info.note ? `${info.note} ` : ""}Source: {info.source}. For information only; check your bill.
+          </p>
+        </>
+      ) : (
+        <p className="text-muted-foreground">BijliWise has no sourced peak hours for your provider. Check your bill.</p>
+      )}
+    </div>
+  );
+}
+
 export function ChangeForm({
   connectionId,
   start,
   raw,
   errors,
+  peakHours,
 }: {
   connectionId: string;
   start: StartPoint;
   raw: RawChange;
   errors: SimErrors;
+  peakHours: PeakHoursInfo | null;
 }) {
   const fieldErrors = Object.keys(errors).length;
   return (
@@ -180,6 +208,7 @@ export function ChangeForm({
           </FormField>
           <fieldset className="space-y-3">
             <legend className="text-sm font-semibold">Now</legend>
+            {start.meteringMode === "time_of_use" ? <PeakHoursNote info={peakHours} /> : null}
             <UseFields side="now" raw={raw} errors={errors} meteringMode={start.meteringMode} maxDays={start.maxDays} />
           </fieldset>
           <fieldset className="space-y-3">
@@ -358,7 +387,9 @@ export function SimulationResultView({ result, synthetic, name }: { result: Simu
                   ) : null}
                   {v.atLeast ? (
                     <p className="mt-1.5 text-xs text-muted-foreground">
-                      “At least”: the fixed charge depends on your MDI (maximum demand), which is not known. It is counted the same before and after.
+                      “At least” is about the two bill totals only: the fixed charge depends on your MDI (maximum demand), which is not
+                      known, so each total could be higher. That charge is the same before and after, so the change is the difference
+                      between the two totals.
                     </p>
                   ) : null}
                 </div>

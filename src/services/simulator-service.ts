@@ -1,3 +1,4 @@
+import { peakHoursFor, type PeakHoursInfo } from "@/data/reference/peak-hours";
 import type { Repositories } from "@/data/repositories";
 import type { MeteringMode, ResidentialStatus } from "@/domain/connections/types";
 import {
@@ -83,6 +84,8 @@ export interface SimulatorView {
   start: StartPoint | null;
   /** Why there is no starting point (no forecast and no usable bill). */
   noStart: string | null;
+  /** Time-of-use meters: the provider's sourced peak hours for the period's months (information only). */
+  peakHours: PeakHoursInfo | null;
   /** Null until the form is sent. */
   result: { status: "invalid"; errors: SimErrors } | ({ status: "ok" } & SimulationResult) | null;
   synthetic: boolean;
@@ -203,13 +206,22 @@ export function createSimulatorService({ repos, estimates, isProduction = () => 
       if (request.connectionId !== undefined && !UUID.test(request.connectionId)) return err("NOT_FOUND", "Connection not found.");
       const connection = request.connectionId ? all.find((c) => c.id === request.connectionId) : (all.find((c) => c.status === "active") ?? all[0]);
       if (request.connectionId && !connection) return err("NOT_FOUND", "Connection not found.");
-      const empty = { connections, residentialStatus: null, start: null, result: null, synthetic: false };
+      const empty = { connections, residentialStatus: null, start: null, result: null, synthetic: false, peakHours: null };
       if (!connection) return ok({ ...empty, connection: null, noStart: null });
 
       const sp = await startPoint(userId, connection.id);
       if (!sp.ok) return sp;
       const { start, noStart, synthetic } = sp.value;
-      const base = { connections, connection: { id: connection.id, nickname: connection.nickname }, residentialStatus: connection.residentialStatus, start, noStart, synthetic };
+      const peakHours = start?.meteringMode === "time_of_use" ? peakHoursFor(connection.providerId, monthsOf(start)) : null;
+      const base = {
+        connections,
+        connection: { id: connection.id, nickname: connection.nickname },
+        residentialStatus: connection.residentialStatus,
+        start,
+        noStart,
+        synthetic,
+        peakHours,
+      };
       if (!start || !request.change) return ok({ ...base, result: null });
 
       const parsed = parseChange(request.change, { meteringMode: start.meteringMode, maxDays: start.maxDays });
@@ -260,3 +272,19 @@ export function createSimulatorService({ repos, estimates, isProduction = () => 
 }
 
 export type SimulatorService = ReturnType<typeof createSimulatorService>;
+
+/** Calendar months (1–12) the starting period touches; the billing month when the period is not known. */
+function monthsOf(start: StartPoint): number[] {
+  if (!start.period) return [Number(start.billingMonth.slice(5, 7))];
+  const months: number[] = [];
+  let y = Number(start.period.start.slice(0, 4));
+  let m = Number(start.period.start.slice(5, 7));
+  const endY = Number(start.period.end.slice(0, 4));
+  const endM = Number(start.period.end.slice(5, 7));
+  while (y < endY || (y === endY && m <= endM)) {
+    months.push(m);
+    m = m === 12 ? 1 : m + 1;
+    if (m === 1) y += 1;
+  }
+  return months;
+}

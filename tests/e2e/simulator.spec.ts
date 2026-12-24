@@ -1,16 +1,16 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
+import { expect, test } from "./fixtures";
 import { chooseOption, NEIGHBOUR, signIn } from "./helpers";
 
 /**
- * Usage simulator (Phase 4B), on desktop and phone sizes. Demo data only; nothing is saved, so the shared
- * in-memory server is not changed by these tests.
+ * Usage simulator (Phase 4B), on desktop and phone sizes. Demo data only, fresh for each test (fixtures.ts).
  */
 
 const HOME = "e0000000-0000-4000-8000-000000000001";
 const field = (page: Page, id: string) => page.locator(`#${id}`);
 
-/** Each project adds its own connection (desktop and mobile share one in-memory server). */
+/** Each project adds its own connection (names kept distinct per project, as in the other specs). */
 const PROJECT = {
   "desktop-chromium": { nickname: "E2E Simulate Desk", reference: "05 33333 5555111 U" },
   "mobile-chromium": { nickname: "E2E Simulate Phone", reference: "05 33333 5555222 U" },
@@ -24,9 +24,9 @@ test("try a change on the demo home: units and rupees before and after, slab lim
   await page.goto("/simulator");
   await expect(page.getByRole("heading", { name: "Energy simulator", level: 1 })).toBeVisible();
   const start = page.getByTestId("sim-start");
-  // On the shared test server, the forecast tests may already have given the demo Home a forecast for this cycle.
-  await expect(start).toContainText(/Your Nov 2026 bill|This cycle’s forecast/);
-  const fromForecast = (await start.innerText()).includes("This cycle’s forecast");
+  // Fresh demo data: no forecast for this cycle yet, so the starting point is the November bill.
+  await expect(start).toContainText("Your Nov 2026 bill");
+  await expect(start).toContainText("There is no forecast for this cycle yet");
 
   await page.getByLabel("Appliance").fill("AC");
   await field(page, "quantity").fill("1");
@@ -38,19 +38,10 @@ test("try a change on the demo home: units and rupees before and after, slab lim
 
   const result = page.getByTestId("sim-result");
   await expect(result).toContainText("AC: 80 units now, 0 after the change (−80 units).");
-  if (fromForecast) {
-    // Low, likely and high each fall by 80 units and are each priced separately.
-    for (const s of ["low", "likely", "high"]) {
-      await expect(page.getByTestId(`sim-units-${s}`)).toContainText("−80");
-      await expect(page.getByTestId(`sim-change-${s}`)).toHaveText(/^Rs [\d,]+\.\d\d lower$/);
-    }
-  } else {
-    await expect(start).toContainText("There is no forecast for this cycle yet");
-    await expect(page.getByTestId("sim-units-bill")).toContainText("378");
-    await expect(page.getByTestId("sim-units-bill")).toContainText("298");
-    await expect(page.getByTestId("sim-crossing")).toHaveText(/^Drops to 300 units or below \(378 → 298 units\)/);
-    await expect(page.getByTestId("sim-change-bill")).toHaveText(/^Rs [\d,]+\.\d\d lower$/);
-  }
+  await expect(page.getByTestId("sim-units-bill")).toContainText("378");
+  await expect(page.getByTestId("sim-units-bill")).toContainText("298");
+  await expect(page.getByTestId("sim-crossing")).toHaveText(/^Drops to 300 units or below \(378 → 298 units\)/);
+  await expect(page.getByTestId("sim-change-bill")).toHaveText(/^Rs [\d,]+\.\d\d lower$/);
   await expect(page.getByTestId("sim-money")).toContainText("Estimated charges before taxes");
   await expect(page.getByTestId("sim-money")).toContainText("not guaranteed savings");
   await expect(page.getByText("Not included", { exact: true })).toBeVisible();
@@ -62,9 +53,9 @@ test("impossible hours and too many days are rejected", async ({ page }) => {
   await signIn(page);
   await page.goto(`/simulator?connection=${HOME}&go=1&quantity=1&watts=1000&hours=25&days=99`);
   await expect(page.getByText("Hours a day must be from 0 to 24, e.g. 8 or 7.5.")).toBeVisible();
-  await expect(page.getByText(/^Enter days from 0 to \d+ \(the days in this billing period\)\.$/)).toBeVisible();
+  await expect(page.getByText("Enter days from 0 to 31 (the days in this billing period).")).toBeVisible();
   await expect(page.getByTestId("sim-result")).toHaveCount(0);
-  // An appliance using more than the whole starting point cannot "save" more than it.
+  // An appliance using more than the whole bill cannot "save" more than it.
   await page.goto(`/simulator?connection=${HOME}&go=1&quantity=10&watts=2000&hours=24&days=20&quantity2=0`);
   await expect(page.getByText(/A change cannot save more than the home uses/)).toBeVisible();
   await expect(page.getByTestId("sim-result")).toHaveCount(0);
@@ -122,6 +113,9 @@ test("a time-of-use home asks for peak and off-peak hours separately", async ({ 
   await page.getByRole("link", { name: "Parents' house (Demo)" }).click();
   await expect(page.getByTestId("sim-start")).toContainText("peak 117 + off-peak 303");
   await expect(field(page, "hours")).toHaveCount(0);
+  // The provider's peak hours from the sourced tariff notices, next to the hours boxes (information only).
+  await expect(page.getByTestId("sim-peak-hours")).toContainText("Your provider’s peak hours");
+  await expect(page.getByTestId("sim-peak-hours")).toContainText("Source: S.R.O. 41–51(I)/2026");
   await field(page, "quantity").fill("1");
   await field(page, "watts").fill("1000");
   await field(page, "peak").fill("3");
@@ -133,6 +127,12 @@ test("a time-of-use home asks for peak and off-peak hours separately", async ({ 
   await expect(page.getByTestId("sim-result")).toContainText("peak 90 + off-peak 60 units now, peak 30 + off-peak 120 after the change (the same total units)");
   await expect(page.getByTestId("sim-units-bill")).toContainText("peak 57 + off-peak 363");
   await expect(page.getByTestId("sim-crossing")).toHaveCount(0);
+  // "At least" describes the two totals only (no MDI), never the change.
+  const money = page.getByTestId("sim-money-bill");
+  await expect(money).toContainText(/Before\s*at least Rs/);
+  await expect(money).toContainText(/After\s*at least Rs/);
+  await expect(page.getByTestId("sim-change-bill")).toHaveText(/^Rs [\d,]+\.\d\d lower$/);
+  await expect(money).toContainText("“At least” is about the two bill totals only");
 
   await field(page, "peak").fill("20");
   await field(page, "offPeak").fill("5");

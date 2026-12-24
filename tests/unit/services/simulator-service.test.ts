@@ -104,6 +104,7 @@ describe("worked example A: a change inside a slab", () => {
     // Before: 250 × 7 + 2 × 90 + 250 × 0.50 = 1,750 + 180 + 125 = 2,055. After: 238 × 7 + 180 + 119 = 1,965.
     expect(rupees(v)).toEqual({ code: "SYNTHETIC-B", beforePaisa: 205500, afterPaisa: 196500, savingPaisa: 9000, atLeast: false, carriedForward: false });
     expect(r.crossings).toEqual([]);
+    expect(v.peakHours).toBeNull(); // not a time-of-use meter
   });
 });
 
@@ -155,6 +156,8 @@ describe("worked example C: a time-of-use home", () => {
     expect(rupees(v).savingPaisa).toBe(12000);
     // Without an MDI the time-of-use fixed charge is a minimum ("at least"), the same before and after.
     expect(rupees(v).atLeast).toBe(true);
+    // The provider's sourced peak hours for the period's months (25 Oct to 24 Nov): information only.
+    expect(v.peakHours?.periods).toEqual([{ months: "Sep–Nov", hours: "6 PM to 10 PM" }]);
     expect(r.crossings).toEqual([]); // time-of-use rates have no slabs
   });
 
