@@ -45,8 +45,8 @@ async function ConnectionDetail({ params }: { params: Promise<{ id: string }> })
         actions={<ConnectionDetailActions connectionId={c.id} nickname={c.nickname} status={c.status} />}
       />
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="shadow-card lg:col-span-2">
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Card className="min-w-0 shadow-card xl:col-span-2">
           <CardHeader>
             <CardTitle className="text-base font-semibold">Connection details</CardTitle>
             <CardDescription>As entered from your bill.</CardDescription>

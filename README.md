@@ -150,7 +150,8 @@ readings, unusual periods), setup checklist and recent activity.
 - **Calm, neutral words.** No blame, no guaranteed savings, and a bill is never called wrong.
 - **Your data is yours.** Every call checks the signed-in user, and another user's record is "not found".
 - **Pakistan time.** All dates and day limits use Asia/Karachi.
-- **Phone first.** Every screen is designed and tested on a phone-sized screen as well as desktop.
+- **Every screen size.** Phone first, and tested from a 320 px phone to a 2560 px monitor. Content widens on large
+  monitors (up to 1536 px, and 1760 px from 2200 px screens), and two-column pages stack below 1280 px.
 
 ---
 
@@ -241,6 +242,7 @@ The owner's product limits (alert thresholds, investigator limits) are in code, 
 | Unit (Vitest) | Domain rules, services with ownership checks, mock repositories, tariffs against their official values, frozen migrations | 653 tests in 40 files |
 | Database (`db:verify`) | All 22 migrations applied from empty: RLS on every table, grants, two users who cannot see each other's data, a signed-out visitor who can read nothing, cascades on account deletion | All checks pass |
 | End-to-end (Playwright) | Real browser flows on desktop Chromium and a Pixel 7 phone profile | 53 tests |
+| Layout widths (Playwright) | Every page, signed in and public, at 320 px (small phone), 1024 px (small laptop) and 2560 px (wide monitor): nothing may make the page scroll sideways | Added after the tag; part of the end-to-end run |
 
 - Each end-to-end test starts from **fresh demo data** (`POST /api/test/reset`). This route works only with the
   in-memory mock, `E2E_TEST_RESET=1` and outside production; otherwise it answers 404.

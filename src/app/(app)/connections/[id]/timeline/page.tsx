@@ -238,8 +238,8 @@ async function Timeline({
         </CardContent>
       </Card>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card className="shadow-card lg:col-span-2">
+      <div className="grid gap-6 xl:grid-cols-3">
+        <Card className="min-w-0 shadow-card xl:col-span-2">
           <CardHeader>
             <CardTitle className="text-base font-semibold">Events</CardTitle>
             <CardDescription>Readings, bills and meter changes, newest first.</CardDescription>
