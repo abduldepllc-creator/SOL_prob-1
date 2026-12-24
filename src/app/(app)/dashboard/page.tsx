@@ -15,6 +15,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { formatDate, formatInteger } from "@/lib/utils/format";
 import { formatRupees } from "@/lib/utils/money";
 import { toChartBuckets, unitsText } from "@/lib/utils/usage-format";
+import { getAlertCount } from "@/modules/alerts/server";
 import { requireUser } from "@/modules/auth/server";
 import { SyntheticBadge } from "@/modules/estimates/synthetic-banner";
 import { getServices } from "@/services";
@@ -111,14 +112,20 @@ async function DashboardContent() {
   const hasConnections = connections.total > 0;
   const firstName = data.displayName.split(" ")[0];
   const primary = usage.find((u) => u.hasUsage) ?? usage[0] ?? null;
-  const alerts = usage.flatMap((u) => [
+  const alertCount = await getAlertCount();
+  const alerts = [
+    ...(alertCount > 0
+      ? [{ id: "alerts", icon: BellRing, text: `${alertCount} ${alertCount === 1 ? "alert" : "alerts"} for your connections.`, href: "/alerts", cta: "Open alerts" }]
+      : []),
+    ...usage.flatMap((u) => [
     ...(u.overdueDays !== null
       ? [{ id: `${u.connectionId}:overdue`, icon: BellRing, text: `No reading for ${u.overdueDays} days on "${u.nickname}".`, href: `/readings?connection=${u.connectionId}`, cta: "Record a reading" }]
       : []),
     ...(u.unusualCount > 0
       ? [{ id: `${u.connectionId}:unusual`, icon: AlertTriangle, text: `${u.unusualCount} unusually high period${u.unusualCount > 1 ? "s" : ""} on "${u.nickname}" in the last 90 days.`, href: `/connections/${u.connectionId}/timeline`, cta: "Review" }]
       : []),
-  ]);
+    ]),
+  ];
   const trend = primary?.trend ?? null;
   const estimateConnectionId = primary?.connectionId ?? null;
   // Uses the next reading date saved for the cycle (P3-10), so the forecast shows here once it is confirmed.

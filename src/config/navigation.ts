@@ -54,7 +54,7 @@ export const NAV_SECTIONS: NavSection[] = [
     title: "Understand",
     items: [
       { href: "/investigator", label: "Bill investigator", icon: SearchCheck, available: true, description: "Understand what changed between your bills." },
-      { href: "/alerts", label: "Alerts", icon: BellRing, available: false, description: "Reading reminders, budget warnings and due-date reminders." },
+      { href: "/alerts", label: "Alerts", icon: BellRing, available: true, description: "Bill and meter reading reminders, and notes when use, a limit, your budget or the forecast needs a look." },
       { href: "/tariffs", label: "Tariffs", icon: Landmark, available: true, description: "Approved residential rates used for estimates, with their official sources." },
     ],
   },

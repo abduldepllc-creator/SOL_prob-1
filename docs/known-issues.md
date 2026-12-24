@@ -112,3 +112,16 @@ cannot prove the following:
 | P4B-5 | The MDI is not known, so a time-of-use fixed charge is "at least" and counted the same before and after; a change that alters the MDI is not reflected. |
 | P4B-6 | A protected home going above 200 units may lose protected status in later months under the tariff terms; the simulator only applies this month's existing rule and does not predict later months. |
 | P4B-7 | End-to-end tests reset the in-memory demo data before each test (`POST /api/test/reset`, answered only with the mock adapter in memory, `E2E_TEST_RESET=1` and not in production). Uploaded files kept in memory are not cleared; no record points to them after a reset. |
+
+## Phase 4C (in-app alerts) — open items
+
+| # | Item |
+|---|---|
+| P4C-1 | BijliWise does not record payments, so a bill whose due date has passed shows "The bill’s due date has passed" until it is dismissed, a newer bill is saved, or 14 days after the due date (`hidePassedDueAfterDays`). It never says "unpaid". |
+| P4C-2 | The meter reading alert uses the next reading date the user confirmed or, if none, the date suggested from past bills' reading dates; with neither, there is no reading alert. |
+| P4C-3 | The menu count is worked out when a page loads. It follows a dismissal at once, and other changes (a new bill or reading) on the next page load. Client-side navigation can keep the shared menu as it was until then. |
+| P4C-4 | Limit alerts are for standard meters with a confirmed status; time-of-use homes get no slab or limit alerts. A slab limit counts only when the last bill was at or below it. |
+| P4C-5 | The forecast change compares with the forecast as it would have been worked out 7 days ago from the readings and bills saved by then; readings or bills entered later for earlier dates change that comparison. |
+| P4C-6 | After a meter replacement in the current cycle there is no cycle, so only bill alerts are shown until the next bill. |
+| P4C-7 | With synthetic tariff data in production nothing that rests on the tariff or the forecast is shown; bill alerts still work. |
+| P4C-8 | The mock database schema is now version 7 (alert dismissals). An older local file database (`MOCK_DB_PERSISTENCE=file`) needs `npm run mock:reset`. |

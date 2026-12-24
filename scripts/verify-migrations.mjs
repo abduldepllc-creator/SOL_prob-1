@@ -110,6 +110,10 @@ const ALLOWED = {
   meter_setting_corrections: {
     authenticated: ["SELECT", ...cols("INSERT", "user_id", "connection_id", "meter_id", "setting", "new_value", "reason")],
   },
+  // Phase 4C (0022). Which alerts a user dismissed; owner only, never deleted by the user.
+  alert_dismissals: {
+    authenticated: ["SELECT", ...cols("INSERT", "user_id", "connection_id", "alert_key", "severity"), ...cols("UPDATE", "severity", "dismiss_count", "dismissed_at")],
+  },
 };
 const CLIENT_ROLES = ["anon", "authenticated", "public"];
 
@@ -865,6 +869,27 @@ check(retired.rows[0].n === 3, "the three residential sub-categories are retired
   check((await as("anon", null, `select 1 from bills where id = '${estBill}'`).catch(() => [])).length === 0, "migration 0021: a visitor who is not signed in cannot read it", "anon read it");
 }
 
+// --- Migration 0022: alert dismissals (owner only) ----------------------------------------
+{
+  const dis = (uid, conn, key, severity = 1) => `insert into alert_dismissals (user_id, connection_id, alert_key, severity) values ('${uid}', '${conn}', '${key}', ${severity})`;
+  await asUser(A, dis(A, a1, "budget:2026-11-24:abc", 1));
+  const own = await asUser(A, `select alert_key, severity, dismiss_count, dismissed_at is not null as at from alert_dismissals where connection_id = '${a1}'`);
+  check(own.length === 1 && own[0].severity === 1 && own[0].dismiss_count === 1 && own[0].at, "migration 0022: the owner dismisses an alert (key, severity, count 1, time)", JSON.stringify(own));
+  check((await asUser(B, `select 1 from alert_dismissals where connection_id = '${a1}'`)).length === 0, "migration 0022: another user cannot see the dismissal", "B saw A's dismissal");
+  check((await asUser(B, `update alert_dismissals set dismiss_count = 2 where connection_id = '${a1}' returning alert_key`)).length === 0, "migration 0022: another user cannot change the dismissal", "B changed it");
+  await expectError("migration 0022: cannot dismiss an alert on another user's connection (owner FK)", () => asUser(A, dis(A, b1, "budget:2026-11-24:abc")), /alert_dismissals_connection_owner_fk/);
+  await expectError("migration 0022: cannot dismiss for another user", () => asUser(A, dis(B, b1, "budget:2026-11-24:abc")), /row-level security/);
+  await expectError("migration 0022: the same alert is stored once per connection", () => asUser(A, dis(A, a1, "budget:2026-11-24:abc")), /alert_dismissals_pkey/);
+  await expectError("migration 0022: a key must look like type:event", () => asUser(A, dis(A, a1, "Not A Key")), /alert_dismissals_key_format/);
+  await expectError("migration 0022: severity is 1 to 9", () => asUser(A, dis(A, a1, "limit:2026-11-24:300", 0)), /alert_dismissals_severity_range/);
+  await asUser(A, `update alert_dismissals set severity = 2, dismiss_count = 2, dismissed_at = now() where connection_id = '${a1}'`);
+  check((await asUser(A, `select dismiss_count from alert_dismissals where connection_id = '${a1}'`))[0]?.dismiss_count === 2, "migration 0022: the owner records a second dismissal (after the alert came back)", "not updated");
+  await expectError("migration 0022: an alert is dismissed at most twice", () => asUser(A, `update alert_dismissals set dismiss_count = 3 where connection_id = '${a1}'`), /alert_dismissals_count_range/);
+  await expectError("migration 0022: cannot move a dismissal to another key", () => asUser(A, `update alert_dismissals set alert_key = 'budget:x' where connection_id = '${a1}'`), /permission denied/);
+  await expectError("migration 0022: nobody deletes a dismissal", () => asUser(A, `delete from alert_dismissals where connection_id = '${a1}'`), /permission denied/);
+  await expectError("migration 0022: a visitor who is not signed in cannot read dismissals", () => as("anon", null, `select * from alert_dismissals`), /permission denied/);
+}
+
 // Data for the account-deletion cascade below.
 const a3 = randomUUID();
 await asUser(A, connectionSql(a3, A, "fpA3", { nick: "Cascade" }) + meterSql(a3, A));
@@ -872,6 +897,7 @@ const meterA3 = (await asUser(A, `select id from meters where connection_id = '$
 await asUser(A, readingSql(randomUUID(), A, a3, meterA3, "2026-03-01 10:00+05", [["total", 5]]) + billSql(randomUUID(), A, a3, "2026-03-01"));
 await asUser(A, `insert into unit_budgets (user_id, connection_id, units) values ('${A}', '${a3}', 150)`);
 await asUser(A, `insert into next_reading_dates (connection_id, user_id, cycle_start, next_reading_date) values ('${a3}', '${A}', '2026-03-01', '2026-03-31')`);
+await asUser(A, `insert into alert_dismissals (user_id, connection_id, alert_key, severity) values ('${A}', '${a3}', 'bill_due:x1', 3)`);
 
 // --- Cascade on account deletion ------------------------------------------------------------
 await db.exec(`delete from auth.users where id = '${A}'`);
@@ -882,9 +908,10 @@ const left = await db.query(`select (select count(*) from profiles where id = '$
   (select count(*) from reading_register_values where user_id = '${A}')::int v,
   (select count(*) from bills where user_id = '${A}')::int b,
   (select count(*) from unit_budgets where user_id = '${A}')::int u,
-  (select count(*) from next_reading_dates where user_id = '${A}')::int n`);
+  (select count(*) from next_reading_dates where user_id = '${A}')::int n,
+  (select count(*) from alert_dismissals where user_id = '${A}')::int d`);
 check(Object.values(left.rows[0]).every((n) => n === 0),
-  "deleting auth user cascades to profile, connections, meters, readings, bills, budgets and saved next reading dates", `cascade ${JSON.stringify(left.rows[0])}`);
+  "deleting auth user cascades to profile, connections, meters, readings, bills, budgets, saved next reading dates and alert dismissals", `cascade ${JSON.stringify(left.rows[0])}`);
 
 // --- Migration 0014 on existing data (fresh database) ------------------------------
 {

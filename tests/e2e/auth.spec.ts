@@ -41,9 +41,10 @@ test("dashboard shows usage calculated from readings, labelled as estimated", as
   await expect(page.getByText(/Rupee budgets stay off until every charge is confirmed/)).toBeVisible();
 });
 
-test("future destinations show a coming-soon state", async ({ page }) => {
+test("every menu destination is live: none says coming soon", async ({ page }) => {
   await signIn(page);
   await page.goto("/alerts");
-  await expect(page.getByText("Coming in a future phase")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Alerts", level: 1 })).toBeVisible();
+  await expect(page.getByText("Coming in a future phase")).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByText("Soon", { exact: true })).toHaveCount(0);
 });

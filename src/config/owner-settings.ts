@@ -36,6 +36,11 @@ export const OWNER_SETTINGS = {
     /** A dismissed alert comes back at most this many times, and only if the situation gets worse. */
     maxReturnsAfterDismiss: 1,
     /**
+     * A "due date has passed" alert is hidden from this many days after the due date (recorded 2026-12-25): with
+     * 14, a bill due on 8 December shows it up to 21 December and not from 22 December.
+     */
+    hidePassedDueAfterDays: 14,
+    /**
      * Forecast update alert (recorded 2026-12-25): the likely forecast changed by at least `percent` AND at least
      * `minimumUnits` units, or moved into another slab; shown at most once every `atMostEveryDays` days.
      */

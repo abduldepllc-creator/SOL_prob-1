@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
+import type { AlertDismissalRecord } from "@/domain/alerts/types";
 import type { OcrExtractionRecord } from "@/domain/bills/extraction";
 import type { BillRecord } from "@/domain/bills/types";
 import type { NextReadingDateRecord } from "@/data/repositories/next-reading-repository";
@@ -48,8 +49,9 @@ import type { MeterReadingRecord, MeterSettingCorrectionRecord } from "@/domain/
  *   4 — Phase 3 (connection residential status / prepaid / net metering, bill MDI)
  *   5 — Phase 3 (unit budgets)
  *   6 — Phase 3 (saved next reading dates)
+ *   7 — Phase 4C (alert dismissals)
  */
-export const MOCK_SCHEMA_VERSION = 6;
+export const MOCK_SCHEMA_VERSION = 7;
 
 /** Mock-only user record (Supabase Auth owns this table in production). */
 export interface MockUserRecord {
@@ -75,6 +77,7 @@ export interface MockDatabaseState {
   ocrExtractions: OcrExtractionRecord[];
   unitBudgets: UnitBudgetRecord[];
   nextReadingDates: NextReadingDateRecord[];
+  alertDismissals: AlertDismissalRecord[];
 }
 
 export interface MockDatabase {
@@ -132,7 +135,8 @@ function isMockState(value: unknown): value is MockDatabaseState {
     Array.isArray(v.documents) &&
     Array.isArray(v.ocrExtractions) &&
     Array.isArray(v.unitBudgets) &&
-    Array.isArray(v.nextReadingDates)
+    Array.isArray(v.nextReadingDates) &&
+    Array.isArray(v.alertDismissals)
   );
 }
 

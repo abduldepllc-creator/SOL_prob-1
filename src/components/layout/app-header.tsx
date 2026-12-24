@@ -3,6 +3,7 @@ import { Suspense } from "react";
 
 import { LogoMark } from "@/components/brand/logo";
 import { Skeleton } from "@/components/ui/skeleton";
+import { getAlertCount } from "@/modules/alerts/server";
 import { signOutAction } from "@/modules/auth/actions";
 import { requireUser } from "@/modules/auth/server";
 import { getServices } from "@/services";
@@ -24,12 +25,16 @@ async function SessionUserMenu() {
   );
 }
 
+async function MobileNavWithCount() {
+  return <MobileNav alertCount={await getAlertCount()} />;
+}
+
 export function AppHeader() {
   return (
     <header className="sticky top-0 z-20 border-b bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
       <div className="mx-auto flex h-16 w-full max-w-7xl items-center gap-3 px-4 sm:px-6 lg:px-8">
-        <Suspense>
-          <MobileNav />
+        <Suspense fallback={<MobileNav />}>
+          <MobileNavWithCount />
         </Suspense>
         <Link href="/dashboard" className="lg:hidden" aria-label="BijliWise home">
           <LogoMark className="size-7" />

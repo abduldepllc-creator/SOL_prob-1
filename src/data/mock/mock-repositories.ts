@@ -21,6 +21,7 @@ import { err, ok, type Result } from "@/types/result";
 import { createMockBillRepository } from "./mock-bill-repository";
 import { createMockBudgetRepository } from "./mock-budget-repository";
 import { createMockNextReadingRepository } from "./mock-next-reading-repository";
+import { createMockAlertDismissalRepository } from "./mock-alert-dismissal-repository";
 import { cascadeConnection, createMockContext } from "./mock-context";
 import type { MockDatabase } from "./mock-database";
 import { createMockDocumentRepository } from "./mock-document-repository";
@@ -300,5 +301,6 @@ export function createMockRepositories(deps: MockRepositoryDependencies): Reposi
     documents: createMockDocumentRepository(context),
     budgets: createMockBudgetRepository(context),
     nextReadings: createMockNextReadingRepository(context),
+    alertDismissals: createMockAlertDismissalRepository(context),
   };
 }

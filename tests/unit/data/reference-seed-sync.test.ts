@@ -119,4 +119,6 @@ const FROZEN_MIGRATIONS = {
   "20261227000100_next_reading_date_user_start.sql": "f47e08ba0fa624e313b75ffb51120cd029f41332250763fb1bd439e6a9ac553e",
   // Phase 4A
   "20261228000100_bill_reading_estimated.sql": "c6b1eacaeb9066288b6266e9929d301abe2636d80e48ec640741a11bf2e168a3",
+  // Phase 4C
+  "20261229000100_alert_dismissals.sql": "d7df4799a4f6a25551fdce7fb2b995db11ba0dbc18ee941284cbbd24d5c01ff7",
 };
