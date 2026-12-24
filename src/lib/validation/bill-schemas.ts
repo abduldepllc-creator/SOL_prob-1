@@ -95,6 +95,11 @@ export const billInputSchema = z.object({
     .optional()
     .transform((v) => (v ? v : null))
     .pipe(z.uuid("Select a tariff category.").nullable()),
+  /** The user's answer from the bill: "yes" = reading estimated, "no" = read from the meter, empty = not answered. */
+  readingEstimated: z
+    .enum(["yes", "no", ""], "Choose yes, no or not sure.")
+    .optional()
+    .transform((v) => (v === "yes" ? true : v === "no" ? false : null)),
   registers: z.partialRecord(
     z.enum(METER_REGISTER_KINDS),
     z.object({ previousReading: optionalReading, currentReading: optionalReading }),

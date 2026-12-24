@@ -73,6 +73,12 @@ export interface BillRecord {
   amountPayablePaisa: number;
   amountAfterDueDatePaisa: number | null;
   tariffCategoryId: string | null;
+  /**
+   * The user's answer from the bill: true = the bill says the reading was
+   * estimated, false = read from the meter, null = not answered. Never decided
+   * by the app (migration 0021).
+   */
+  readingEstimated: boolean | null;
   entryMethod: BillEntryMethod;
   fieldSources: Partial<Record<BillTrackedField, BillFieldSource>>;
   registers: BillRegisterReading[];

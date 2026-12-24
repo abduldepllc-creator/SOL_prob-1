@@ -89,3 +89,14 @@ cannot prove the following:
 | P3-16 | Debt service surcharge: researched, not loaded. S.R.O. 408(I)/2023 itself was not found in an official copy (tariff review §0f). |
 | P3-17 | A backdated tariff is added by a manual, reviewed migration (docs/tariff-update.md); nothing checks NEPRA automatically. |
 | P3-5 | Residential status, prepaid and net metering are user-declared. The app does not check them against usage history. |
+
+## Phase 4A (bill investigator) — open items
+
+| Id | Item |
+|---|---|
+| P4-1 | The split prices the units and days parts at the earlier bill's **own average price per unit** (energy charge ÷ units). Everything a change in that average price explains goes to "slab or rate change"; it is not split further into slab, status and tariff. The neutral notes (slab changed, above 200 units, new tariff) say which of those happened. |
+| P4-2 | Billing days are known only when the bill for the month just before is saved with a reading date. Otherwise days are "not known" and the units part includes them (said on the page). |
+| P4-3 | "Was the reading estimated?" is answered by the user (migration 0021); OCR does not read it. Older bills stay "not answered". |
+| P4-4 | A different starting reading from the last bill (`reading_changed`) and the user's own readings differing from the bill are shown as information, not "worth checking", because decision 3 lists only use, days and estimated or missing readings. |
+| P4-5 | Own readings are compared with the bill only when the user has readings on exactly the bill's two reading dates. |
+| P4-6 | The demo bills' energy line is the demo units × an illustrative Rs 35 (not a tariff), so the demo split reads sensibly. The demo Home bill that spans the meter replacement bills the new meter only, which the page explains. |

@@ -24,6 +24,9 @@ function duplicateMonth(s: MockDatabaseState, connectionId: string, month: strin
   return null;
 }
 
+/** Bills saved before migration 0021 have no estimated-reading answer: "not answered". */
+const normalized = (b: BillRecord): BillRecord => ({ ...b, readingEstimated: b.readingEstimated ?? null });
+
 const byMonthDesc = (a: BillRecord, b: BillRecord) =>
   b.billingMonth.localeCompare(a.billingMonth) || a.createdAt.localeCompare(b.createdAt);
 
@@ -41,12 +44,13 @@ export function createMockBillRepository(ctx: MockContext): BillRepository {
               (!filter.fromMonth || b.billingMonth >= filter.fromMonth) &&
               (!filter.toMonth || b.billingMonth <= filter.toMonth),
           )
-          .sort(byMonthDesc),
+          .sort(byMonthDesc)
+          .map(normalized),
       );
     },
     async getById(userId, id) {
       const bill = await db.read((s) => s.bills.find((b) => b.id === id && b.userId === userId));
-      return bill ? ok(bill) : err("NOT_FOUND", BILL_NOT_FOUND);
+      return bill ? ok(normalized(bill)) : err("NOT_FOUND", BILL_NOT_FOUND);
     },
     async create(userId, data: NewBillRecord, options = {}) {
       const tariff = checkTariff(data.tariffCategoryId);

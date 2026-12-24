@@ -32,6 +32,8 @@ export interface BillFormValues {
   amountPayable: string;
   amountAfterDueDate: string;
   tariffCategoryId: string;
+  /** "yes" = the bill says the reading was estimated, "no" = read from the meter, "" = not answered. */
+  readingEstimated: "" | "yes" | "no";
   registers: Record<BillRegister, { previous: string; current: string }>;
   lineItems: LineItemValues[];
 }
@@ -60,6 +62,7 @@ export function emptyBillValues(connectionId = "", tariffCategoryId = ""): BillF
     amountPayable: "",
     amountAfterDueDate: "",
     tariffCategoryId,
+    readingEstimated: "",
     registers: emptyRegisters(),
     lineItems: [],
   };
@@ -172,6 +175,7 @@ export function toBillPayload(
     amountPayablePaisa: v.amountPayable,
     amountAfterDueDatePaisa: v.amountAfterDueDate,
     tariffCategoryId: v.tariffCategoryId,
+    readingEstimated: v.readingEstimated,
     registers: Object.fromEntries(
       shownRegisters.map((r) => [r, { previousReading: v.registers[r].previous, currentReading: v.registers[r].current }]),
     ),
@@ -192,6 +196,7 @@ export function valuesFromBill(bill: {
   amountPayablePaisa: number;
   amountAfterDueDatePaisa: number | null;
   tariffCategoryId: string | null;
+  readingEstimated: boolean | null;
   registers: { register: MeterRegisterKind; previousReading: string | null; currentReading: string | null }[];
   lineItems: { type: BillLineItemType; label: string; amountPaisa: number }[];
 }): BillFormValues {
@@ -215,6 +220,7 @@ export function valuesFromBill(bill: {
     amountPayable: paisaToInput(bill.amountPayablePaisa),
     amountAfterDueDate: paisaToInput(bill.amountAfterDueDatePaisa),
     tariffCategoryId: bill.tariffCategoryId ?? "",
+    readingEstimated: bill.readingEstimated === true ? "yes" : bill.readingEstimated === false ? "no" : "",
     registers,
     lineItems: bill.lineItems.map((li) => ({ key: newLineItemKey(), type: li.type, label: li.label, amount: paisaToInput(li.amountPaisa) })),
   };

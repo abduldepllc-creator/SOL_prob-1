@@ -171,6 +171,20 @@ remains reserved for demo content in later phases.
 - The mock schema version is **6** (round 5 added saved next reading dates). A local mock database from an earlier
   round is refused at startup: run `npm run mock:reset` with the dev server stopped.
 
+## Bill investigator (Phase 4A)
+
+- `/investigator` (`?connection=<id>&bill=<id>`; default: first connection, newest bill), also linked from each bill
+  page ("What changed?"). Phone first: bill picker, summary, findings, one card per comparison (key numbers table,
+  units split, findings, the rupee split table), and "How this is worked out".
+- `src/domain/investigator/` is pure: `investigate.ts` (comparisons, findings, wording), `split.ts` (the exact paisa
+  split and its calculation order), `tariff-terms.ts` (official 200/100-unit limits with their source). The owner's
+  limits are in `src/config/owner-settings.ts`. Method and worked examples: [phase-4-plan.md](phase-4-plan.md).
+- `services.investigator.view` checks the signed-in user (another user's connection or bill is "not found") and reads
+  only through repositories, so it needs nothing new for Supabase. Tariff rows feed neutral notes only and are skipped
+  rather than used if they are synthetic in production.
+- New bill field `readingEstimated` (migration 0021): mock bills saved before it read as "not answered" (no mock schema
+  change).
+
 ## Adding a feature in a later phase
 
 1. Domain types and pure logic go in `src/domain/<feature>/`, with unit tests.

@@ -151,6 +151,7 @@ export function createBillService(deps: BillServiceDependencies) {
       amountPayablePaisa: input.amountPayablePaisa,
       amountAfterDueDatePaisa: input.amountAfterDueDatePaisa,
       tariffCategoryId: input.tariffCategoryId,
+      readingEstimated: input.readingEstimated,
       registers: registersFrom(input.registers),
       lineItems,
     };

@@ -343,6 +343,24 @@ export function BillForm({
               />
             </FormField>
           </div>
+          <FormField
+            id={fid("readingEstimated")}
+            label="Does the bill say the reading was estimated?"
+            optional
+            error={error("readingEstimated")}
+            hint="Only if the bill says so. The bill investigator marks an estimated reading as worth checking."
+            className="sm:w-1/2 sm:pr-2"
+          >
+            <NativeSelect
+              {...fieldA11y(fid("readingEstimated"), error("readingEstimated"))}
+              value={values.readingEstimated}
+              onChange={(e) => update({ readingEstimated: e.target.value as typeof values.readingEstimated })}
+            >
+              <option value="">Not sure</option>
+              <option value="no">No, read from the meter</option>
+              <option value="yes">Yes, estimated</option>
+            </NativeSelect>
+          </FormField>
           {registers.includes("peak") ? (
             <FormField
               id={fid("mdiKw")}
