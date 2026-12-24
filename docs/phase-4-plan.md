@@ -1,8 +1,8 @@
 # Phase 4 plan: bill investigator, usage simulator, in-app alerts
 
 **Status (2026-12-25): plan approved, owner decisions recorded below. Phase 4A (bill investigator) is merged (pull
-request 3). Phase 4B (simulator) is merged (pull request 4). Phase 4C (alerts) is built on branch `phase-4c-alerts`, one
-pull request, not merged.**
+request 3). Phase 4B (simulator) is merged (pull request 4). Phase 4C (alerts) is merged (pull request 5). Phase 4 is
+complete: `main` is tagged `phase-4-complete`.**
 
 **Order (owner decision 7, 2026-12-24):** Phase 4 is built **here, on the local mock data**. Then Phase 5A (real
 Supabase database and login) is done on the owner's second computer, using [new-machine-setup.md](new-machine-setup.md).
