@@ -1,5 +1,4 @@
-import { expect, test } from "@playwright/test";
-
+import { expect, test } from "./fixtures";
 import { DEMO, signIn } from "./helpers";
 
 test("protected pages redirect to login when signed out", async ({ page }) => {
@@ -44,7 +43,7 @@ test("dashboard shows usage calculated from readings, labelled as estimated", as
 
 test("future destinations show a coming-soon state", async ({ page }) => {
   await signIn(page);
-  await page.goto("/simulator");
+  await page.goto("/alerts");
   await expect(page.getByText("Coming in a future phase")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Energy simulator", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Alerts", level: 1 })).toBeVisible();
 });

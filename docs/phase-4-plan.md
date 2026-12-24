@@ -1,7 +1,8 @@
 # Phase 4 plan: bill investigator, usage simulator, in-app alerts
 
-**Status (2026-12-24): plan approved, owner decisions recorded below. Phase 4A (bill investigator) is built on branch
-`phase-4a-investigator`, one pull request. Phase 4B (simulator) and 4C (alerts) are not started.**
+**Status (2026-12-25): plan approved, owner decisions recorded below. Phase 4A (bill investigator) is merged (pull
+request 3). Phase 4B (simulator) is built on branch `phase-4b-simulator`, one pull request, not merged. Phase 4C (alerts)
+is not started.**
 
 **Order (owner decision 7, 2026-12-24):** Phase 4 is built **here, on the local mock data**. Then Phase 5A (real
 Supabase database and login) is done on the owner's second computer, using [new-machine-setup.md](new-machine-setup.md).
@@ -63,6 +64,9 @@ form. Everything else is worked out from data already stored. As built, see "Pha
 | 4.5 | Service and `/investigator` page: choose a connection and a bill; compare with the previous bill (and the same month last year, if decision 2 says so). Empty, one-bill-only and error states; a table view. | Service tests (ownership: another user's bill is "not found"); end-to-end on desktop and phone with synthetic bills. |
 
 ## Feature 2: usage simulator (new table `appliances`)
+
+> **Superseded by the owner's 4B brief (2026-12-25):** scenarios are not saved and there is **no new table**. See
+> "Phase 4B as built" below. The plan text is kept as written.
 
 The user lists appliances (name, wattage, quantity, hours per day) and sees estimated monthly units, plus what-if changes
 (for example "AC 2 hours less per day"). The page says clearly that this is arithmetic on what the user typed, not a
@@ -192,3 +196,66 @@ Rs 10,500, the bill says the reading was estimated. No charge lines were entered
 
 Both examples are unit tests (`tests/unit/domain/investigator.test.ts`); example 2 is also an end-to-end test on desktop
 and phone.
+
+## Phase 4B as built: the usage simulator
+
+**Owner's brief (2026-12-25), in short.** One appliance: how many, watts, hours a day and days, now and after a change.
+Start from this cycle's forecast (low, likely, high), else the last bill, saying which. Rupee change = full estimate before
+minus full estimate after, never units × rate. Say when a slab limit is crossed, either way. Keep the current status.
+Time-of-use: peak and off-peak hours separately. Savings can never exceed the starting units; impossible hours rejected.
+No approved tariff or an estimate refusal: units only, with the reason. Nothing saved, no new table.
+
+**Typical watts: no reliable source found, so the user types them.** The brief allowed examples only with a source. The
+page checked (US DOE Energy Saver, "Estimating Appliance and Home Electronic Energy Use") returned "not found" at every
+address tried on 2026-12-25, and no other official source was confirmed. Following the brief, the page asks for the watts
+from the appliance's label or manual and shows **no** example figures. A checked list can be added later with its source.
+
+**Not running at full power.** Each appliance has a "time at full power (%)", 100% by default. The page explains in
+simple words that a fridge switches on and off and an inverter AC slows down, so they use less than watts × hours;
+100% is the most it could use. No figure is suggested for any appliance.
+
+**Calculation** (`src/domain/simulator/simulate.ts`, pure and exact):
+1. Appliance units = how many × watts × time at full power × hours a day × days ÷ 1000, per register (total, or peak and
+   off-peak), kept in hundredths and rounded once, half away from zero.
+2. After = before − appliance now + appliance after, per register and per starting figure.
+3. The appliance's current use must fit inside every starting figure (per register), so no "after" goes below zero.
+4. Rupees: the estimate engine prices the before units and the after units for the same period and billing month, with
+   the connection's status unchanged. Change = before − after, per tariff version. Units only, with the reason, when
+   either side is refused, there is no approved tariff, tariffs do not cover every day, the period start is unknown, or
+   an "at least" line differs before and after. A time-of-use fixed charge without an MDI makes both **totals** "at
+   least" figures; that charge is the same on both sides, so the change (their difference) is shown as it is. "At least"
+   describes the totals only, never the change.
+5. Slab crossings: before ≤ limit < after (up) or after ≤ limit < before (down), for each figure, from the approved
+   tariff in force on the period's last day. Protected limits at 200 or more are covered by the status note instead.
+6. Status notes: one month at 200 units or less does not make a home protected; one month at 100 units or less does not
+   give lifeline; protected above 200 uses unprotected rates for the month (existing rule); lifeline above 100 gets no
+   estimate (existing rule).
+
+Limits on typed values: how many 0–100; watts 1–20,000; time at full power 1–100%; hours 0–24 (2 decimals), peak plus
+off-peak at most 24; days 0 to the period's days (31 when the period is not known).
+
+### Worked examples (check by hand)
+
+Synthetic test rates (made up, November 2026 billing month), unprotected home, 2 kW, a 30-day bill period
+(25 Oct to 24 Nov). Whole-slab energy: 101–200 units Rs 6, 201–300 units Rs 7. Fixed charge per kW: Rs 80 (101–200
+slab) or Rs 90 (201–300 slab). Quarterly adjustment Rs 0.50 a unit. Time of use: peak Rs 12, off-peak Rs 10.
+
+**A. Inside a slab.** Bill 250 units. 2 fans of 100 W, 10 → 8 hours a day, for 30 days.
+- Fans now: 2 × 100 × 10 × 30 ÷ 1000 = 60 units; after: 2 × 100 × 8 × 30 ÷ 1000 = 48. After = 250 − 60 + 48 = **238**.
+- Before: 250 × 7 + 2 × 90 + 250 × 0.50 = 1,750 + 180 + 125 = **Rs 2,055**.
+- After: 238 × 7 + 180 + 238 × 0.50 = 1,666 + 180 + 119 = **Rs 1,965**. **Rs 90 lower.** No slab limit crossed.
+
+**B. Crossing a slab limit.** Bill 210 units. 1 AC of 1,500 W, 2 → 1 hours a day, for 30 days.
+- AC: 90 units now, 45 after. After = 210 − 90 + 45 = **165**: "Drops to 200 units or below".
+- Before: 210 × 7 + 2 × 90 + 105 = **Rs 1,755**. After: 165 × 6 + 2 × 80 + 82.50 = **Rs 1,232.50**.
+- **Rs 522.50 lower**, not 45 × Rs 7 = Rs 315: every unit moves to the cheaper slab. The page also says one such month
+  does not make the home protected.
+
+**C. Time-of-use home.** Bill peak 100 + off-peak 200 units. 1 AC of 1,000 W, from 3 peak + 2 off-peak hours to 1 peak +
+4 off-peak hours, for 30 days.
+- Peak: 90 now, 30 after; off-peak: 60 now, 120 after. After = peak 40 + off-peak 260: the same 300 units.
+- Energy before: 100 × 12 + 200 × 10 = Rs 3,200; after: 40 × 12 + 260 × 10 = Rs 3,080. The fixed charge (an "at least"
+  figure without an MDI) and the adjustment (300 × 0.50) are the same, so **Rs 120 lower**.
+
+All three are unit tests (`tests/unit/services/simulator-service.test.ts`). On the demo data (approved tariffs, 31-day
+bill), the end-to-end tests check a slab crossing (378 → 298 units, "Drops to 300 units or below") and a time-of-use home.

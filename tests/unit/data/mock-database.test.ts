@@ -12,6 +12,7 @@ import {
   type MockDatabaseOptions,
   type MockDatabaseState,
 } from "@/data/mock/mock-database";
+import { isTestResetAllowed } from "@/data/mock/test-reset";
 
 function emptyState(): MockDatabaseState {
   return {
@@ -104,6 +105,37 @@ describe("mock database", () => {
     });
     expect(db.mode).toBe("memory");
     expect(existsSync(filePath)).toBe(false);
+  });
+});
+
+describe("reset to the demo seed (end-to-end tests)", () => {
+  it("memory mode: every record goes back to a fresh seed", async () => {
+    const db = createMockDatabase({ persistence: "memory", filePath: "x", seed: emptyState, logger: quiet });
+    await db.transaction((s) => {
+      s.users.push(user("u1"));
+    });
+    await db.resetToSeed();
+    expect(await db.read((s) => s.users.length)).toBe(0);
+  });
+
+  it("file mode: refused, and the file is left untouched", async () => {
+    const filePath = tempFile();
+    const db = fileDb(filePath);
+    await db.transaction((s) => {
+      s.users.push(user("u1"));
+    });
+    await expect(db.resetToSeed()).rejects.toThrow(MockDatabaseError);
+    expect(usersOnDisk(filePath)).toEqual(["u1"]);
+  });
+
+  it("allowed only with the mock adapter in memory, the E2E flag, and never in production", () => {
+    const ok = { nodeEnv: "development", dataAdapter: "mock", mockDbPersistence: "memory" };
+    expect(isTestResetAllowed(ok, "1")).toBe(true);
+    expect(isTestResetAllowed(ok, undefined)).toBe(false);
+    expect(isTestResetAllowed(ok, "true")).toBe(false);
+    expect(isTestResetAllowed({ ...ok, nodeEnv: "production" }, "1")).toBe(false);
+    expect(isTestResetAllowed({ ...ok, mockDbPersistence: "file" }, "1")).toBe(false);
+    expect(isTestResetAllowed({ ...ok, dataAdapter: "supabase" }, "1")).toBe(false);
   });
 });
 

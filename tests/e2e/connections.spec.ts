@@ -1,5 +1,4 @@
-import { expect, test } from "@playwright/test";
-
+import { expect, test } from "./fixtures";
 import { chooseOption, NEIGHBOUR, signIn } from "./helpers";
 
 // Note: with Cache Components, recently visited routes stay mounted but hidden
