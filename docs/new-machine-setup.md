@@ -5,7 +5,8 @@ It is written for a beginner. Do the parts in order. Every command is typed in a
 folder** (on Windows: PowerShell, or Git Bash; both work).
 
 > **What is tested and what is not.** Parts 1 to 4 (software, cloning, installing, running on the mock data, checks)
-> were tested in a fresh clone in a separate folder. The results are in [Test record](#test-record). Parts 6 to 9
+> were tested on 2026-12-24 in a fresh clone from GitHub, in a separate folder on the first computer. The results are in
+> [Test record](#test-record). Parts 6 to 9
 > (Supabase) are **NOT TESTED**: no real Supabase project exists yet. They follow Supabase's documentation, checked on
 > 2026-12-24, but screen names and messages may differ. Every untested step is marked **⚠ UNTESTED**.
 
@@ -261,4 +262,21 @@ known to differ, or could not be tested without a real project:
 
 ## Test record
 
-To be filled in by the fresh-clone test.
+**2026-12-24, first computer, fresh clone from GitHub into an empty separate folder** (branch `phase-5a-step-1`, commit
+`dd60985`; Windows 10, Node 24.19.0, npm 11.17.0, Git Bash). Supabase was not contacted.
+
+| Step (guide part) | Result |
+|---|---|
+| Clone, `git switch phase-5a-step-1` (2) | OK. The clone had no `.env.local`, `.data/`, `node_modules/` or `public/vendor/`, as Part 3 says. |
+| `npm ci` (2) | OK in about 75 seconds, 0 vulnerabilities; the OCR files were copied into `public/vendor/`. npm 11 prints an "allow-scripts" warning about `tesseract.js`'s optional postinstall script. It is harmless; ignore it. |
+| `git check-ignore -v .env.local` (3) | OK: `.gitignore:31:.env*  .env.local`. |
+| `npm run setup:env` (4) | OK: "Created .env.local with new private local secrets". `git status` stayed clean. |
+| `npx supabase --version` | `3.8.0`. It runs offline and does not contact Supabase. |
+| `npm run dev`, open the sign-in page (4) | OK: the page loaded with "Continue with demo account"; fresh demo data was created in `.data/`. |
+| `npm run mock:reset` (4) | OK. |
+| `npm run lint`, `npm run typecheck` (4) | OK. |
+| `npm test` (4) | 463 of 463 passed. |
+| `npm run db:verify` (4) | All 20 migrations applied in order to an empty database; 298 checks passed, 0 failed. |
+| `npx playwright install chromium`, `npm run test:e2e` (4) | 31 of 31 passed (desktop and phone). |
+| `npm run build` (4) | OK. |
+| Parts 6 to 9 (Supabase) | **Not tested**: no Supabase project exists, and none is contacted from the first computer (decision 7). |
