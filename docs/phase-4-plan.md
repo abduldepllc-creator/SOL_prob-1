@@ -1,0 +1,126 @@
+# Phase 4 plan: bill investigator, usage simulator, in-app alerts
+
+**Status: plan only (2026-12-24). No Phase 4 code is written until the owner approves this plan and answers the
+decisions at the end.**
+
+**Order (owner decision 7, 2026-12-24):** Phase 4 is built **here, on the local mock data**. Then Phase 5A (real
+Supabase database and login) is done on the owner's second computer, using [new-machine-setup.md](new-machine-setup.md).
+Then Phase 5B. This replaces the earlier order, "the real database and login before Phase 4".
+
+## What Phase 4 is: confirmed against the original specification
+
+The original product specification lists nine modules. Phases 1 to 3 built connections, bills, readings, the timeline,
+estimates, the forecast and the unit budget. Phase 3's instructions listed what was left out: *"Bill change
+investigator, usage simulator, alerts and notifications, real Supabase, hosted services, paid APIs, automatic tariff
+scraping, and payments."* The 5A plan moved "all Phase 4 features (bill change investigator, usage simulator, alerts)"
+out of 5A. So Phase 4 is exactly these three modules:
+
+| Spec module | Phase 4 feature | Page (already in the menu as "coming soon") |
+|---|---|---|
+| G: Bill Change Investigator | Bill investigator | `/investigator` |
+| H: Household Energy Simulator | Usage simulator | `/simulator` |
+| I: Notifications and Alerts | In-app alerts | `/alerts` |
+
+**Still out of Phase 4:** email, SMS, WhatsApp and push notifications (the spec says alerts work *"inside the
+application"* first, and WhatsApp is not in the MVP); the real database (5A); bill file storage on Supabase (5B); paid
+APIs or AI; automatic bill retrieval or tariff scraping; payments; any new tariff rates.
+
+## Rules for every step
+
+- **Small steps.** Each step below is one commit with its own tests. All checks pass before the next step starts: lint,
+  typecheck, unit tests, `db:verify`, build, end-to-end. Before each commit: `git status` and a review of the full diff;
+  after it, the committed test count is compared with the count that ran.
+- **Demo data only.** Examples and tests use synthetic bills, readings and appliances. Nothing presented as real-world
+  data is invented: no made-up tariff rates, no "typical bill" figures, no appliance wattages shown as facts.
+- **No feature depends on the mock.** Every feature goes through the same layers as today: page → server action →
+  service (checks the signed-in user) → repository interface → adapter. Specifically:
+  - Calculations are pure functions in `src/domain/…`, with no knowledge of where data comes from.
+  - Anything stored gets a **new migration** (Row Level Security on and default access removed in the same file, as
+    always), a repository interface, and the mock implementation. `db:verify` covers it, so the Supabase adapter in 5A
+    only has to implement the same interface.
+  - No background jobs, timers or schedulers: they would not work on a serverless host. Alerts are worked out when a
+    page is opened (see feature 3).
+  - Nothing reads the mock's JSON file, the demo sign-in, or anything else that exists only in the mock.
+- **Every call checks the signed-in user.** Another user's connection, bill or appliance is "not found".
+- **Wording.** Plain language. Every rupee amount says "Estimated". The investigator never says a bill is wrong: a
+  difference is "worth checking", never proof of overbilling (spec module G).
+- **Committed migrations stay frozen.** New tables are added to `FROZEN_MIGRATIONS` and `ALLOWED`; neither check is
+  weakened. Phase 4 migrations are applied to Supabase in 5A together with the earlier ones.
+
+## Feature 1: bill investigator (no new table)
+
+Compares a chosen bill with earlier bills and the user's own readings for the same connection, and explains possible
+reasons for each change. Everything is worked out from data already stored, so **no migration is needed**.
+
+| Step | What | Tests |
+|---|---|---|
+| 4.1 | `domain/investigator`: compare two bills: billed units, billing days (from reading dates), units per day, amount payable, after-due amount. Each finding has the change, its size, possible reasons and "what you can check". | Unit tests with synthetic bill pairs: higher units, longer period with the same daily use, missing dates, equal bills, rounding. |
+| 4.2 | Readings and meter: does this bill's previous reading match the last bill's current reading? A meter replacement or settings correction in between; multiplier; time-of-use registers. | Unit tests: continuous readings, a gap, a replaced meter, peak/off-peak. |
+| 4.3 | Charges: each line-item type (energy, fixed charges, FPA, quarterly adjustment, taxes, arrears, credits, other); tariff category changed; an approved tariff version changed between the two periods. Arrears and credits are explained as carried-over amounts, not usage. | Unit tests per line-item type; a tariff-version change using the synthetic tariff rows. |
+| 4.4 | The user's own readings in the bill period compared with the bill's units (when the user has readings at both ends). | Unit tests: match, difference within rounding, difference worth checking, not enough readings. |
+| 4.5 | Service and `/investigator` page: choose a connection and a bill; compare with the previous bill (and the same month last year, if decision 2 says so). Empty, one-bill-only and error states; a table view. | Service tests (ownership: another user's bill is "not found"); end-to-end on desktop and phone with synthetic bills. |
+
+## Feature 2: usage simulator (new table `appliances`)
+
+The user lists appliances (name, wattage, quantity, hours per day) and sees estimated monthly units, plus what-if changes
+(for example "AC 2 hours less per day"). The page says clearly that this is arithmetic on what the user typed, not a
+measurement.
+
+| Step | What | Tests |
+|---|---|---|
+| 4.6 | `domain/simulator`: units per appliance per day and per month (watts × quantity × hours ÷ 1000), exact decimal arithmetic, validation limits; what-if = the same list with changed hours or quantities, and the difference. | Unit tests: one appliance, many, zero hours, limits, rounding, what-if difference. |
+| 4.7 | Migration `appliances` (user-owned, linked to one connection, RLS and grants in the same file), repository interface, mock repository, `db:verify` checks (another user cannot read or change them; anonymous visitors see nothing). | `db:verify`; mock repository tests; frozen-migration hash added. |
+| 4.8 | Service and `/simulator` page: add, edit and remove appliances; monthly total; what-if panel; comparison with the connection's actual average daily units from readings, worded carefully ("your list explains about X of your metered units"). Optional rupee estimate per decision 4. | Service tests (ownership); end-to-end add / edit / what-if on desktop and phone. |
+
+## Feature 3: in-app alerts (new table for dismissals)
+
+Alerts are **worked out when a page is opened**, from current data, by pure rule functions, so no background job is
+needed and they work the same on the mock and on Supabase. Only the user's "dismiss" choices are stored. Shown on
+`/alerts`, as a count next to "Alerts" in the menu, and as a card on the dashboard. No email, SMS, WhatsApp or push.
+
+| Alert (spec module I) | When it shows (thresholds are decision 5) |
+|---|---|
+| Meter-reading reminder | The saved next reading date is within N days, or no reading for longer than `MISSING_READING_THRESHOLD_DAYS` |
+| Budget warning | The current cycle's likely forecast is above the unit budget |
+| Consumption increase | Units per day this cycle are X% above the average of earlier cycles |
+| Bill due-date reminder | A bill's due date is within N days (the app does not know whether it was paid, so it can be dismissed) |
+| Forecast update | A new reading moved the likely end-of-cycle units by Y% or more |
+
+| Step | What | Tests |
+|---|---|---|
+| 4.9 | `domain/alerts`: one pure rule per alert type, each returning a stable key, a message and a link to the page that explains it. Dates in Asia/Karachi. | Unit tests per rule: just below and above each threshold, no data, time-zone edges. |
+| 4.10 | Migration `alert_dismissals` (user-owned; the alert key and when it was dismissed; RLS and grants in the same file), repository interface, mock repository, `db:verify` checks. | `db:verify`; mock repository tests; frozen-migration hash added. |
+| 4.11 | Service, `/alerts` page, menu count and dashboard card; dismiss. A dismissed alert stays hidden until its situation changes (per decision 6). | Service tests (ownership); end-to-end: an alert appears, is dismissed, stays dismissed; desktop and phone. |
+
+## Documentation
+
+Each feature updates `docs/architecture.md`, `docs/database.md` (for the two new tables), `docs/known-issues.md` and
+the README status. The new-machine guide's migration count is updated when migrations are added.
+
+## Decisions needed from the owner
+
+1. **Order of the features.** Recommended: investigator (4.1–4.5, no new table), then simulator (4.6–4.8), then alerts
+   (4.9–4.11, which reuse the forecast and budget).
+2. **Investigator comparisons.** Compare with the previous bill only, or also with the same month last year (useful for
+   summer and winter)? Recommended: both, when that bill exists.
+3. **When a change is "worth checking".** Recommended starting points: units per day changed by 25% or more; billing days
+   outside 27–35; own readings differ from billed units by more than 2 units. You can change these.
+4. **Simulator.**
+   - (a) Should the simulator offer typical wattages to pick from? These would be labelled "typical, check your appliance's
+     label", and that wording needs your approval. The alternative is that the user always types the wattage.
+     Recommended: the user types it.
+   - (b) Units only, or also an estimated rupee amount using the approved tariff rates? The rupee amount would carry the
+     same "Estimated, before items not included" labels as the forecast. Recommended: units first; rupees as a later step
+     if you want it.
+   - (c) Should what-if scenarios be saved, or only shown? Recommended: only shown.
+5. **Alert thresholds.** Recommended starting points:
+   - reading reminder 2 days before the saved date;
+   - consumption increase 25%;
+   - due-date reminder 3 days before;
+   - forecast update 10%.
+6. **Dismissed alerts.** Should a dismissed alert come back if the situation gets worse (for example the budget overrun
+   grows)? Recommended: yes, once, with new wording.
+7. **Money budget.** The spec's budget coach (module F) uses rupees; Phase 3 built a **unit** budget. Recommended: keep
+   units in Phase 4; alerts use the unit budget.
+8. **Review stops.** Should I stop for your approval after each feature (three pull requests), or build all three on one
+   branch? Recommended: one pull request per feature.

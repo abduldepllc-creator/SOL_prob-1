@@ -7,10 +7,14 @@ electricity bills from monthly surprises into manageable, predictable household 
 Households track meter readings between bills, forecast the next bill before it arrives,
 manage an electricity budget and understand why a bill changed.
 
-> **Status: Phase 2 (Bills, meter readings and electricity timeline).** The app runs entirely on
-> local mock data with demo authentication. Demo connections, readings and bills are labelled
-> "(Demo)". Usage between readings is labelled **Estimated**. Bill estimates, forecasts and
-> budgets are future features; no tariff rates are used.
+> **Status: Phase 3 complete (tariffs, estimates, forecast and unit budget).** The app runs
+> entirely on local mock data with demo authentication. Demo connections, readings and bills are
+> labelled "(Demo)"; every calculated amount is labelled **Estimated**.
+>
+> **Order from here (owner decision 7):** Phase 4 on the mock data
+> ([plan](docs/phase-4-plan.md)), then Phase 5A, the real Supabase database and login, on a
+> second computer ([plan](docs/phase-5a-plan.md), [new-computer guide](docs/new-machine-setup.md)),
+> then Phase 5B.
 
 ## Quick start
 
