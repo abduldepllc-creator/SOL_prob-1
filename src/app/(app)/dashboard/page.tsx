@@ -210,8 +210,8 @@ async function DashboardContent() {
         <EstimateCard view={forecastView} budgetUnits={budgetUnits} />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="shadow-card lg:col-span-2">
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Card className="min-w-0 shadow-card xl:col-span-2">
           <CardHeader>
             <CardTitle className="text-base font-semibold">Weekly usage{primary ? ` · ${primary.nickname}` : ""}</CardTitle>
             <CardDescription>
@@ -259,7 +259,7 @@ async function DashboardContent() {
           </CardContent>
         </Card>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {alerts.length ? (
             <Card className="shadow-card">
               <CardHeader>
@@ -341,8 +341,8 @@ function DashboardSkeleton() {
     <div className="space-y-6">
       <PanelSkeleton lines={1} className="border-0 bg-transparent p-0 shadow-none" />
       <CardGridSkeleton />
-      <div className="grid gap-4 lg:grid-cols-3">
-        <PanelSkeleton className="h-80 lg:col-span-2" lines={6} />
+      <div className="grid gap-4 xl:grid-cols-3">
+        <PanelSkeleton className="h-80 xl:col-span-2" lines={6} />
         <PanelSkeleton className="h-80" lines={5} />
       </div>
     </div>

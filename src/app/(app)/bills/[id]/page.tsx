@@ -95,8 +95,8 @@ async function Bill({ params }: { params: Promise<{ id: string }> }) {
         </div>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
+      <div className="grid gap-6 xl:grid-cols-3">
+        <div className="min-w-0 space-y-6 xl:col-span-2">
           <Card className="shadow-card">
             <CardHeader>
               <CardTitle className="text-base font-semibold">Details</CardTitle>

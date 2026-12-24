@@ -60,7 +60,7 @@ export function UsageChart({
   const gaps = buckets.filter((b) => b.units === null);
   const hasPartial = buckets.some((b) => b.units !== null && b.coverage < 0.999);
   return (
-    <figure className="space-y-3">
+    <figure className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-hidden="true">
         <span className="inline-flex items-center gap-1.5">
           <span className="size-2.5 rounded-[3px]" style={{ background: FULL }} /> Estimated usage
@@ -78,7 +78,7 @@ export function UsageChart({
         ) : null}
       </div>
 
-      <div className="w-full" style={{ height }} role="img" aria-label={caption}>
+      <div className="w-full min-w-0" style={{ height }} role="img" aria-label={caption}>
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={buckets} margin={{ top: 4, right: 4, bottom: 0, left: -12 }} barCategoryGap={2}>
             <defs>

@@ -32,7 +32,7 @@ async function MobileNavWithCount() {
 export function AppHeader() {
   return (
     <header className="sticky top-0 z-20 border-b bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
-      <div className="mx-auto flex h-16 w-full max-w-7xl items-center gap-3 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-16 w-full max-w-7xl 2xl:max-w-[96rem] min-[2200px]:max-w-[110rem] items-center gap-3 px-4 sm:px-6 lg:px-8">
         <Suspense fallback={<MobileNav />}>
           <MobileNavWithCount />
         </Suspense>

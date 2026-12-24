@@ -23,7 +23,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       </Suspense>
       <div className="lg:ps-64">
         <AppHeader />
-        <main id="main-content" className="mx-auto w-full max-w-7xl px-4 pt-6 pb-16 sm:px-6 lg:px-8 lg:pt-8">
+        <main id="main-content" className="mx-auto w-full max-w-7xl 2xl:max-w-[96rem] min-[2200px]:max-w-[110rem] px-4 pt-6 pb-16 sm:px-6 lg:px-8 lg:pt-8">
           <Suspense>
             <MemoryModeNotice />
           </Suspense>

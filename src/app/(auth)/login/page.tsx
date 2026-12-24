@@ -56,9 +56,9 @@ export default function LoginPage() {
         <div className="relative mt-auto max-w-md space-y-8">
           <div className="space-y-3">
             <p className="text-sm font-semibold tracking-wider text-sidebar-primary uppercase">{siteConfig.tagline}</p>
-            <h1 className="text-4xl leading-tight font-bold text-white">
+            <p className="text-4xl leading-tight font-bold text-white">
               Electricity bills, without the monthly surprise.
-            </h1>
+            </p>
             <p className="text-base text-sidebar-foreground/75">{siteConfig.promise}</p>
           </div>
           <ul className="space-y-5">
@@ -84,7 +84,7 @@ export default function LoginPage() {
               <Logo />
             </Link>
             <div className="space-y-1.5">
-              <h2 className="text-2xl font-bold">Welcome back</h2>
+              <h1 className="text-2xl font-bold">Welcome back</h1>
               <p className="text-sm text-muted-foreground">Sign in to your electricity dashboard.</p>
             </div>
           </div>
